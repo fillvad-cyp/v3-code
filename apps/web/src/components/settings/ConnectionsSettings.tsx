@@ -153,8 +153,6 @@ import {
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 import { ApiTokensAccessRow } from "./ApiTokensSettings";
 import { AuditLogAccessRow } from "./AuditLogSettings";
-import { MembersSettings } from "./MembersSettings";
-import { MyAccessSection } from "./MyAccessSettings";
 import {
   type ConnectDeviceRevokeRequest,
   RevokeConnectDeviceDialog,
@@ -1436,23 +1434,23 @@ function ConnectionsSettingsContent({
             ) : null}
             {accessEnvironment ? (
               <SettingsRow
-                title={gt("Roles & permissions")}
+                title={gt("Users & access")}
                 description={gt(
-                  "Compare project roles, capabilities, and L0 host access boundaries.",
+                  "Manage users, per-project roles, invite links, and multi-user mode.",
                 )}
                 control={
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button size="sm" variant="outline" render={<Link to="/settings/roles" />}>
-                      <T>View matrix</T>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost-muted"
-                      render={<Link to="/settings/my-access" />}
-                    >
-                      <T>My access</T>
-                    </Button>
-                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    render={
+                      <Link
+                        to="/settings/users"
+                        search={{ machine: accessEnvironment.environmentId }}
+                      />
+                    }
+                  >
+                    <T>Manage users</T>
+                  </Button>
                 }
               />
             ) : null}
@@ -1475,8 +1473,6 @@ function ConnectionsSettingsContent({
             ) : null}
           </SettingsSection>
 
-          <MembersSettings environmentId={accessEnvironmentId} />
-          <MyAccessSection environmentId={accessEnvironmentId} embedded />
           {canReadAccess || canWriteAccess ? (
             <FoldedSettingsSection
               id="authorized-clients"

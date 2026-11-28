@@ -131,7 +131,11 @@ describe("searchSettings", () => {
     expect(enabledIds.has("audit-retention")).toBe(true);
   });
 
-  it("finds Roles & permissions and My access from settings search", () => {
+  it("finds Users, Roles & permissions, and My access from settings search", () => {
+    expect(searchSettings("users")[0]).toMatchObject({
+      id: "users",
+      to: "/settings/users",
+    });
     expect(searchSettings("roles")[0]).toMatchObject({
       id: "roles-permissions",
       to: "/settings/roles",
@@ -141,10 +145,12 @@ describe("searchSettings", () => {
       to: "/settings/my-access",
     });
     const russian = (message: string) => {
+      if (message === "Users") return "Пользователи";
       if (message === "Roles & permissions") return "Роли и права";
       if (message === "My access") return "Мои доступы";
       return message;
     };
+    expect(searchSettings("пользователи", SETTINGS_SEARCH_ITEMS, russian)[0]?.id).toBe("users");
     expect(searchSettings("роли и права", SETTINGS_SEARCH_ITEMS, russian)[0]?.id).toBe(
       "roles-permissions",
     );
@@ -463,6 +469,8 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/devices");
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
+    expect(movedSettingsPath("/settings/access", "environment-members")).toBe("/settings/users");
+    expect(movedSettingsPath("/settings/access", "multi-user-mode")).toBe("/settings/users");
   });
 
   it("leaves current pages alone", () => {

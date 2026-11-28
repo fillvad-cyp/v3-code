@@ -20,6 +20,7 @@ import type { ResolvedSettingsScope } from "./settingsScope";
 export type SettingsPath =
   | "/settings/projects"
   | "/settings/general"
+  | "/settings/users"
   | "/settings/diagnostics"
   | "/settings/voice"
   | "/settings/appearance"
@@ -109,6 +110,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
   "/settings/general": msg("General"),
+  "/settings/users": msg("Users"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
   "/settings/diffs": msg("Diffs & pull requests"),
@@ -157,6 +159,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     headingHidden: true,
     paths: [
       "/settings/general",
+      "/settings/users",
       "/settings/appearance",
       "/settings/chat",
       "/settings/diffs",
@@ -1541,16 +1544,33 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "users",
+    title: msg("Users"),
+    to: "/settings/users",
+    searchTerms: [
+      msg(
+        "members team people access roles invite links multiuser multi-user login code suspend ceiling permissions",
+      ),
+    ],
+  },
+  {
+    id: "invite-links",
+    title: msg("Invite links"),
+    to: "/settings/users",
+    membersOnly: true,
+    searchTerms: [msg("pending invitations share project link revoke code")],
+  },
+  {
     id: "multi-user-mode",
     title: msg("Multi-user mode"),
-    to: "/settings/access",
+    to: "/settings/users",
     membersOnly: true,
     searchTerms: [msg("members team multiuser invite login code ceiling owner host access roles")],
   },
   {
     id: "environment-members",
     title: msg("Members"),
-    to: "/settings/access",
+    to: "/settings/users",
     membersOnly: true,
     searchTerms: [
       msg("team staff ceiling invite login code suspend remove owner host access roles"),
@@ -1672,6 +1692,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
   "/settings/general": null,
+  "/settings/users": "connections",
   "/settings/voice": null,
   "/settings/appearance": null,
   "/settings/chat": null,
@@ -1708,6 +1729,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/appearance",
   "/settings/source-control",
   "/settings/connections",
+  "/settings/access",
   ...Object.keys(RENAMED_SETTINGS_PATHS),
 ]);
 // Section anchors that moved but are not search results themselves.

@@ -5,7 +5,6 @@ import {
   AuthEnvironmentMaintainScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  InvitationId,
   PrincipalId,
   ProjectId,
   ceilingScopes,
@@ -142,7 +141,6 @@ vi.mock(import("../../state/entities"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { MembersSettings } from "./MembersSettings";
 import { ProjectMembersCard } from "./ProjectMembersSettings";
 
 const ownerPrincipal: Principal = {
@@ -229,17 +227,6 @@ const developerSession = (): AuthSessionState => ({
   binding_kind: "principal",
   binding: { _tag: "principal" },
   role: "developer",
-});
-
-const adminSession = (): AuthSessionState => ({
-  authenticated: true,
-  auth: { ...baseAuth, authMode: "multi-user" },
-  scopes: [AuthAccessReadScope, AuthAccessWriteScope],
-  permissions: [AuthAccessReadScope, AuthAccessWriteScope],
-  principal: adminPrincipal,
-  binding_kind: "principal",
-  binding: { _tag: "principal" },
-  role: "admin",
 });
 
 const sampleMembers = (): ReadonlyArray<MemberWithMemberships> => [
@@ -365,99 +352,5 @@ describe("ProjectMembersCard rendering and permissions", () => {
     );
 
     expect(html).toBe("");
-  });
-});
-
-describe("MembersSettings environment screen gating", () => {
-  it("hides the environment members screen when capabilities.members is absent even for owner with authMode multi-user", () => {
-    setup({
-      session: ownerSession("multi-user"),
-      membersCapability: false,
-      multiUserSetting: true,
-      canUpdateSettings: true,
-    });
-    expect(renderHtml(<MembersSettings environmentId={envId} />)).toBe("");
-  });
-
-  it("renders multi-user switch, status, L0 host-access badge, ceiling select, and remove for owner when capabilities.members is true", () => {
-    setup({
-      session: ownerSession("single-owner"),
-      multiUserSetting: false,
-      canUpdateSettings: true,
-    });
-    const html = renderHtml(<MembersSettings environmentId={envId} />);
-
-    expect(html).toContain("Multi-user mode");
-    expect(html).toContain("Disabled");
-    expect(html).toContain("Host access");
-    expect(html).toContain("Host access (L0):");
-    expect(html).toContain('aria-label="Multi-user mode"');
-    expect(html).toContain('aria-label="Ceiling template for Alex Dev"');
-    expect(html).toContain("kotcrm (Developer) · billing (Viewer)");
-    expect(html).toContain('aria-label="Remove Alex Dev"');
-  });
-
-  it("hides the entire screen for developer and project admin sessions", () => {
-    setup({ session: developerSession(), canUpdateSettings: false, multiUserSetting: true });
-    expect(renderHtml(<MembersSettings environmentId={envId} />)).toBe("");
-
-    setup({ session: adminSession(), canUpdateSettings: true, multiUserSetting: true });
-    expect(renderHtml(<MembersSettings environmentId={envId} />)).toBe("");
-  });
-
-  it("shows Enabled and disables the switch when permissionAtom denies serverUpdateSettings", () => {
-    setup({
-      session: ownerSession("multi-user"),
-      multiUserSetting: true,
-      canUpdateSettings: false,
-    });
-    const html = renderHtml(<MembersSettings environmentId={envId} />);
-
-    expect(html).toContain("Enabled");
-    expect(html).toMatch(/aria-label="Multi-user mode"[^>]*aria-disabled="true"|disabled=""/);
-  });
-
-  it("renders Suspend for active principals and Reactivate for suspended principals even with no project memberships", () => {
-    setup({
-      members: [
-        { principal: ownerPrincipal, memberships: [] },
-        { principal: devPrincipal, memberships: [] },
-        {
-          principal: { ...adminPrincipal, status: "suspended" },
-          memberships: [],
-        },
-      ],
-    });
-    const html = renderHtml(<MembersSettings environmentId={envId} />);
-
-    expect(html).toContain(">Suspend<");
-    expect(html).toContain(">Reactivate<");
-  });
-
-  it("renders Share project (invite link) block with pending invitations", () => {
-    setup({
-      invitations: [
-        {
-          id: InvitationId.make("inv-pending"),
-          email: null,
-          kind: "staff",
-          role: "developer",
-          projectId: projectA,
-          principalId: null,
-          ceiling: [...ceilingScopes("staff")],
-          createdBy: ownerPrincipal.id,
-          createdAt: "2026-11-28T00:00:00.000Z",
-          expiresAt: "2099-12-05T00:00:00.000Z",
-          acceptedAt: null,
-          revokedAt: null,
-        },
-      ],
-    });
-    const html = renderHtml(<MembersSettings environmentId={envId} />);
-
-    expect(html).toContain("Share project (invite link)");
-    expect(html).toContain("Create invite link");
-    expect(html).toContain("kotcrm");
-    expect(html).toContain('aria-label="Revoke invitation for kotcrm"');
   });
 });

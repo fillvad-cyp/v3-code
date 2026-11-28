@@ -12,6 +12,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { Link, useRouter } from "@tanstack/react-router";
 import { KeyRoundIcon, PlusIcon, ShieldAlertIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
@@ -87,6 +88,7 @@ export function ProjectMembersCard({
 }: ProjectMembersCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined;
   const nowMs = useNowSecond();
   const environment = useEnvironment(environmentId);
   const membersSupported = supportsMembersCapability(
@@ -368,7 +370,17 @@ export function ProjectMembersCard({
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <h3 className="truncate text-sm font-medium text-foreground">
-                            {entry.principal.displayName}
+                            {router ? (
+                              <Link
+                                to="/settings/users"
+                                search={{ machine: environmentId, user: entry.principal.id }}
+                                className="rounded-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                              >
+                                {entry.principal.displayName}
+                              </Link>
+                            ) : (
+                              entry.principal.displayName
+                            )}
                           </h3>
                           {isSelf ? (
                             <Badge variant="outline" size="sm">

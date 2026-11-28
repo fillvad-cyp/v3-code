@@ -49,8 +49,8 @@ function RolesPermissionsView({
             <Button size="xs" variant="outline" render={<Link to="/settings/my-access" />}>
               <T>My access</T>
             </Button>
-            <Button size="xs" variant="ghost-muted" render={<Link to="/settings/access" />}>
-              <T>Sharing &amp; access</T>
+            <Button size="xs" variant="ghost-muted" render={<Link to="/settings/users" />}>
+              <T>Users</T>
             </Button>
           </div>
         }

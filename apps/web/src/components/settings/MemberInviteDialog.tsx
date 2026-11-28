@@ -71,6 +71,7 @@ export interface MemberInviteDialogProps {
   readonly fixedProject?: InviteProjectOption | null;
   readonly projects?: ReadonlyArray<InviteProjectOption>;
   readonly crmEnabled?: boolean;
+  readonly targetMemberName?: string | null;
   readonly onInvited?: () => void;
 }
 
@@ -90,6 +91,7 @@ export function MemberInviteDialog({
   fixedProject = null,
   projects = [],
   crmEnabled,
+  targetMemberName = null,
   onInvited,
 }: MemberInviteDialogProps) {
   const gt = useGT();
@@ -139,10 +141,14 @@ export function MemberInviteDialog({
   const isMoreRolesOpen =
     moreRolesExpanded || (effectiveRole !== null && moreRoles.includes(effectiveRole));
 
+  const allowEnvironmentScope = isOwner && targetMemberName === null;
+
   const resolvedProjectValue: string =
     fixedProject !== null
       ? fixedProject.id
-      : (selectedProjectValue ?? projects[0]?.id ?? (isOwner ? ENVIRONMENT_SCOPE_VALUE : ""));
+      : (selectedProjectValue ??
+        projects[0]?.id ??
+        (allowEnvironmentScope ? ENVIRONMENT_SCOPE_VALUE : ""));
 
   const effectiveProjectId: ProjectId | null =
     fixedProject !== null
@@ -227,7 +233,7 @@ export function MemberInviteDialog({
       {
         role: effectiveRole,
         projectId: effectiveProjectId,
-        isOwner,
+        isOwner: allowEnvironmentScope,
         grantableRoles: allRoles,
       },
       resolveMessage,
@@ -321,15 +327,33 @@ export function MemberInviteDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{created ? gt("Invite link ready") : gt("Invite member")}</DialogTitle>
+          <DialogTitle>
+            {created
+              ? targetMemberName
+                ? gt("Project invite link ready")
+                : gt("Invite link ready")
+              : targetMemberName
+                ? gt("Add {name} to project", { name: targetMemberName })
+                : gt("Invite member")}
+          </DialogTitle>
           <DialogDescription>
             {created
-              ? gt("Share this one-time link or code. It can only be used once.")
-              : fixedProject
-                ? gt("Create a one-time invite link for {project}.", {
-                    project: fixedProject.label,
-                  })
-                : gt("Create a one-time invite link that grants access to one project.")}
+              ? targetMemberName
+                ? gt(
+                    "Share this one-time link with {name}. Opening it while signed in adds this project to their existing account.",
+                    { name: targetMemberName },
+                  )
+                : gt("Share this one-time link or code. It can only be used once.")
+              : targetMemberName
+                ? gt(
+                    "Create a one-time invite link for {name}. Opening it while signed in adds this project to their existing account.",
+                    { name: targetMemberName },
+                  )
+                : fixedProject
+                  ? gt("Create a one-time invite link for {project}.", {
+                      project: fixedProject.label,
+                    })
+                  : gt("Create a one-time invite link that grants access to one project.")}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -427,7 +451,7 @@ export function MemberInviteDialog({
               </>
             ) : (
               <>
-                {fixedProject === null && (projects.length > 0 || isOwner) ? (
+                {fixedProject === null && (projects.length > 0 || allowEnvironmentScope) ? (
                   <div className="space-y-1.5">
                     <span className="block text-xs font-medium text-foreground">
                       <T>Project</T>
@@ -454,7 +478,7 @@ export function MemberInviteDialog({
                             {project.label}
                           </SelectItem>
                         ))}
-                        {isOwner ? (
+                        {allowEnvironmentScope ? (
                           <SelectItem hideIndicator value={ENVIRONMENT_SCOPE_VALUE}>
                             <span className="text-muted-foreground">
                               <T>Environment-wide (advanced: no project assigned)</T>

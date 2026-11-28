@@ -6,11 +6,16 @@ import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "./settingsSearch";
 
+const navMockState = vi.hoisted(() => ({
+  isNonOwnerMember: false,
+}));
+
 vi.mock("./useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => [
     { id: "theme", title: "Theme", to: "/settings/appearance" },
   ],
   useHasSecretProvidersEnvironment: () => false,
+  useIsNonOwnerMemberSession: () => navMockState.isNonOwnerMember,
 }));
 
 it("ignores composing keys in the search", async () => {
@@ -111,4 +116,16 @@ it.each([1280, 390])("names each group by a heading outside it at %ipx wide", as
     expect(heading?.tagName, `the group starting at ${first} has no heading`).toBe("H3");
   }
   expect(page.getByRole("tree").query()).toBeNull();
+});
+
+it("labels the Users tab as My access for non-owner member sessions", async () => {
+  navMockState.isNonOwnerMember = true;
+  try {
+    await using _screen = await renderNav();
+    const usersItem = page.getByRole("button", { name: "My access" });
+    await expect.element(usersItem).toBeVisible();
+    await expect.element(usersItem).toHaveAttribute("data-settings-section", "/settings/users");
+  } finally {
+    navMockState.isNonOwnerMember = false;
+  }
 });

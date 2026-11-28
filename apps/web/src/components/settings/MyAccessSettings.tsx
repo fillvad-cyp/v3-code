@@ -395,8 +395,8 @@ function MyAccessSectionContent({
                     <T>View matrix</T>
                   </Button>
                   {!embedded ? (
-                    <Button size="sm" variant="ghost-muted" render={<Link to="/settings/access" />}>
-                      <T>Sharing &amp; access</T>
+                    <Button size="sm" variant="ghost-muted" render={<Link to="/settings/users" />}>
+                      <T>Users</T>
                     </Button>
                   ) : null}
                 </div>

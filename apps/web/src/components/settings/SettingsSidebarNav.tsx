@@ -31,6 +31,7 @@ import {
   Settings2Icon,
   ShieldCheckIcon,
   SmartphoneIcon,
+  UsersIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";
@@ -63,6 +64,7 @@ import {
 import {
   useAvailableSettingsSearchItems,
   useHasSecretProvidersEnvironment,
+  useIsNonOwnerMemberSession,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -94,6 +96,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
   "/settings/general": Settings2Icon,
+  "/settings/users": UsersIcon,
   "/settings/diagnostics": WrenchIcon,
   "/settings/voice": MicIcon,
   "/settings/appearance": PaletteIcon,
@@ -128,8 +131,8 @@ const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
   "/settings/open-source-licenses": "/settings/about",
   "/settings/audit": "/settings/access",
   "/settings/api-tokens": "/settings/access",
-  "/settings/roles": "/settings/access",
-  "/settings/my-access": "/settings/access",
+  "/settings/roles": "/settings/users",
+  "/settings/my-access": "/settings/users",
 };
 
 // Attached only to the highlighted result, so it runs whenever the highlight lands on a row.
@@ -156,6 +159,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const isNonOwnerMember = useIsNonOwnerMemberSession();
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
@@ -427,7 +431,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                       !compactSearchOpen && "max-md:sr-only",
                                     )}
                                   >
-                                    {m(SETTINGS_NAV_LABELS[to])}
+                                    {to === "/settings/users" && isNonOwnerMember
+                                      ? m(SETTINGS_SECTION_LABELS["/settings/my-access"])
+                                      : m(SETTINGS_NAV_LABELS[to])}
                                   </span>
                                 </SidebarMenuButton>
                               </SidebarMenuItem>

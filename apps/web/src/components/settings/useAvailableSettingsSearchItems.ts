@@ -10,14 +10,19 @@ import { desktopWslStateAtom } from "~/state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
-import { supportsAuditCapability, supportsMembersCapability } from "./MembersSettings.logic";
+import {
+  isSessionOwner,
+  supportsAuditCapability,
+  supportsMembersCapability,
+} from "./MembersSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
 import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
 } from "./settingsSearch";
+import { useAccessEnvironment } from "./useAccessEnvironment";
 
 /** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */
 export function useHasSecretProvidersEnvironment() {
@@ -25,6 +30,13 @@ export function useHasSecretProvidersEnvironment() {
   return environments.some((environment) =>
     hasFeatureFlag(environment.serverConfig, "secretProviders"),
   );
+}
+
+/** True when the active access environment is signed in as a non-owner member. */
+export function useIsNonOwnerMemberSession() {
+  const { environment } = useAccessEnvironment(null);
+  const session = useEnvironmentSessionState(environment?.environmentId ?? null);
+  return session.data?.authenticated === true && !isSessionOwner(session.data);
 }
 
 export function useAvailableSettingsSearchItems() {

@@ -289,22 +289,6 @@ export function supportsAuditCapability(
   return capabilities?.audit === true;
 }
 
-export function deriveEnvironmentMembersGate(input: {
-  readonly session: AuthSessionState | null;
-  readonly canUpdateMultiUserSetting: boolean;
-  readonly membersSupported: boolean;
-  readonly settingsMultiUser?: boolean | undefined;
-}) {
-  const isOwner = isSessionOwner(input.session);
-  const multiUserEnabled = input.settingsMultiUser ?? input.membersSupported;
-  return {
-    visible: isOwner && input.membersSupported,
-    isOwner,
-    multiUserEnabled,
-    canToggleMultiUser: isOwner && input.membersSupported && input.canUpdateMultiUserSetting,
-  };
-}
-
 export function inferCeilingTemplate(
   ceiling: ReadonlyArray<string>,
 ): PrincipalCeilingTemplate | null {
@@ -524,7 +508,7 @@ export function formatMembershipErrorMessage(error: unknown, resolve: MessageRes
     if (/exceeds this member's scope ceiling/i.test(raw)) {
       return resolve(
         msg(
-          "This role needs more access than this member's ceiling allows. Raise their ceiling template in Sharing & access first.",
+          "This role needs more access than this member's ceiling allows. Raise their ceiling template in Users first.",
         ),
       );
     }

@@ -19,7 +19,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   ASSIGNABLE_PROJECT_ROLES,
   buildInviteAcceptUrl,
-  deriveEnvironmentMembersGate,
   deriveProjectMemberPermissions,
   environmentMembersList,
   formatMembershipErrorMessage,
@@ -241,8 +240,8 @@ describe("grantableRolesForActor & deriveProjectMemberPermissions", () => {
   });
 });
 
-describe("deriveEnvironmentMembersGate", () => {
-  it("gates environment settings by capabilities.members rather than authMode", () => {
+describe("capability helpers", () => {
+  it("checks members and audit capabilities on environment descriptors", () => {
     expect(supportsMembersCapability(undefined)).toBe(false);
     expect(supportsMembersCapability({ repositoryIdentity: true })).toBe(false);
     expect(supportsMembersCapability({ repositoryIdentity: true, members: false })).toBe(false);
@@ -250,62 +249,6 @@ describe("deriveEnvironmentMembersGate", () => {
     expect(supportsAuditCapability(undefined)).toBe(false);
     expect(supportsAuditCapability({ repositoryIdentity: true, audit: false })).toBe(false);
     expect(supportsAuditCapability({ repositoryIdentity: true, audit: true })).toBe(true);
-
-    // Flag off hides the screen even when session.auth.authMode says "multi-user".
-    expect(
-      deriveEnvironmentMembersGate({
-        session: ownerSession("multi-user"),
-        canUpdateMultiUserSetting: true,
-        membersSupported: false,
-        settingsMultiUser: true,
-      }),
-    ).toEqual({
-      visible: false,
-      isOwner: true,
-      multiUserEnabled: true,
-      canToggleMultiUser: false,
-    });
-
-    // Flag on shows the screen for owner even when authMode is single-owner.
-    expect(
-      deriveEnvironmentMembersGate({
-        session: ownerSession("single-owner"),
-        canUpdateMultiUserSetting: true,
-        membersSupported: true,
-        settingsMultiUser: false,
-      }),
-    ).toEqual({
-      visible: true,
-      isOwner: true,
-      multiUserEnabled: false,
-      canToggleMultiUser: true,
-    });
-
-    expect(
-      deriveEnvironmentMembersGate({
-        session: ownerSession("multi-user"),
-        canUpdateMultiUserSetting: false,
-        membersSupported: true,
-        settingsMultiUser: true,
-      }),
-    ).toEqual({
-      visible: true,
-      isOwner: true,
-      multiUserEnabled: true,
-      canToggleMultiUser: false,
-    });
-
-    expect(
-      deriveEnvironmentMembersGate({
-        session: memberSession(adminPrincipal, "admin", [
-          AuthAccessReadScope,
-          AuthAccessWriteScope,
-        ]),
-        canUpdateMultiUserSetting: true,
-        membersSupported: true,
-        settingsMultiUser: true,
-      }).visible,
-    ).toBe(false);
   });
 });
 
@@ -425,7 +368,7 @@ describe("helpers", () => {
         new Error("The developer role exceeds this member's scope ceiling."),
       ),
     ).toBe(
-      "This role needs more access than this member's ceiling allows. Raise their ceiling template in Sharing & access first.",
+      "This role needs more access than this member's ceiling allows. Raise their ceiling template in Users first.",
     );
     expect(
       formatMembershipErrorMessage(

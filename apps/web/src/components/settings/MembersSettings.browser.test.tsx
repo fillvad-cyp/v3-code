@@ -27,7 +27,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import "~/index.css";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
@@ -257,7 +257,6 @@ vi.mock(import("../ui/toast"), async (original) => {
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { MemberInviteDialog } from "./MemberInviteDialog";
-import { MembersSettings } from "./MembersSettings";
 import { ASSIGNABLE_PROJECT_ROLES } from "./MembersSettings.logic";
 import { ProjectMembersCard } from "./ProjectMembersSettings";
 
@@ -475,10 +474,15 @@ describe("ProjectMembersCard", () => {
     await expect
       .element(
         page.getByText(
-          "This role needs more access than this member's ceiling allows. Raise their ceiling template in Sharing & access first.",
+          "This role needs more access than this member's ceiling allows. Raise their ceiling template in Users first.",
         ),
       )
       .toBeVisible();
+
+    // Clicking a user's name deep-links to /settings/users for that user.
+    await expect
+      .element(page.getByRole("link", { name: "Alex Dev" }))
+      .toHaveAttribute("href", expect.stringContaining("/settings/users"));
 
     // Owner can issue a login code for an existing member and see the code dialog.
     await userEvent.click(page.getByRole("button", { name: "Login code" }).first());
@@ -704,191 +708,28 @@ describe("MemberInviteDialog", () => {
     await userEvent.click(page.getByRole("button", { name: "More roles" }));
     await expect.element(page.getByRole("radio", { name: /Manager/ })).toBeVisible();
   });
-});
 
-describe("MembersSettings (environment-level)", () => {
-  it("shows multi-user switch, L0 host-access badge, ceiling choice, and whole-principal actions for owner", async () => {
-    setup({
-      session: ownerSession("single-owner"),
-      multiUserSetting: false,
-      canUpdateSettings: true,
-    });
+  it("tailors copy and omits environment-wide scope when adding an existing member to a project", async () => {
+    setup();
 
     await using _screen = await render(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <MembersSettings environmentId={envId} />
+        <MemberInviteDialog
+          environmentId={envId}
+          open
+          onOpenChange={vi.fn()}
+          isOwner
+          grantableRoles={ASSIGNABLE_PROJECT_ROLES}
+          projects={[{ id: projectA, label: "kotcrm" }]}
+          targetMemberName="Alex Dev"
+        />
       </RegistryContext.Provider>,
     );
 
-    await expect.element(page.getByText("Host access", { exact: true })).toBeVisible();
-    await expect.element(page.getByText("Disabled", { exact: true })).toBeVisible();
-    await expect.element(page.getByText("kotcrm (Operator) · billing (Viewer)")).toBeVisible();
-
-    const toggle = page.getByRole("switch", { name: "Multi-user mode" });
-    await expect.element(toggle).toBeEnabled();
-    await userEvent.click(toggle);
-
-    await vi.waitFor(() =>
-      expect(state.updateSettings).toHaveBeenCalledWith({
-        environmentId: envId,
-        input: { patch: { multiUser: true } },
-      }),
-    );
-
-    // Owner changes a member's ceiling template.
-    await userEvent.click(page.getByRole("combobox", { name: "Ceiling template for Alex Dev" }));
-    await userEvent.click(page.getByRole("option", { name: /Staff/ }));
-    await vi.waitFor(() =>
-      expect(state.updateMember).toHaveBeenCalledWith({
-        environmentId: envId,
-        input: {
-          principalId: devPrincipal.id,
-          patch: { ceiling: "staff" },
-        },
-      }),
-    );
-
-    // Owner suspends a multi-project member via a single principal-level PATCH (no projectId loop).
-    // environmentMembersList sorts non-owners alphabetically, so Alex Dev's row comes before Sam Admin's.
-    state.updateMember.mockClear();
-    await userEvent.click(page.getByRole("button", { name: "Suspend" }).first());
-    await vi.waitFor(() => expect(state.updateMember).toHaveBeenCalledTimes(1));
-    expect(state.updateMember).toHaveBeenCalledWith({
-      environmentId: envId,
-      input: {
-        principalId: devPrincipal.id,
-        patch: { state: "suspended" },
-      },
-    });
-
-    // Owner removes whole principal without projectId.
-    await userEvent.click(page.getByRole("button", { name: "Remove Alex Dev" }));
-    await userEvent.click(page.getByRole("button", { name: "Remove", exact: true }));
-    await vi.waitFor(() =>
-      expect(state.removeMember).toHaveBeenCalledWith({
-        environmentId: envId,
-        input: { principalId: devPrincipal.id },
-      }),
-    );
-  });
-
-  it("hides the environment members screen completely for non-owner sessions", async () => {
-    setup({
-      session: developerSession(),
-      canUpdateSettings: false,
-      multiUserSetting: true,
-    });
-
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <MembersSettings environmentId={envId} />
-      </RegistryContext.Provider>,
-    );
-
-    expect(screen.container.textContent?.trim()).toBe("");
-    expect(page.getByRole("switch", { name: "Multi-user mode" }).query()).toBeNull();
-  });
-
-  it("disables the multi-user switch when permissionAtom denies serverUpdateSettings", async () => {
-    setup({
-      session: ownerSession("multi-user"),
-      multiUserSetting: true,
-      canUpdateSettings: false,
-    });
-
-    await using _screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <MembersSettings environmentId={envId} />
-      </RegistryContext.Provider>,
-    );
-
-    await expect.element(page.getByText("Enabled", { exact: true })).toBeVisible();
-    await expect.element(page.getByRole("switch", { name: "Multi-user mode" })).toBeDisabled();
-
-    // Restoring permissionAtom enables the switch reactively.
-    await act(async () => {
-      appAtomRegistry.set(state.canUpdateSettingsAtom!, true);
-    });
-    await expect.element(page.getByRole("switch", { name: "Multi-user mode" })).toBeEnabled();
-  });
-
-  it("refreshes session and members when the access snapshot revision advances", async () => {
-    const refreshSpy = vi.spyOn(appAtomRegistry, "refresh");
-    try {
-      setup({
-        session: ownerSession("multi-user"),
-        multiUserSetting: true,
-        membersCapability: true,
-      });
-
-      await using _screen = await render(
-        <RegistryContext.Provider value={appAtomRegistry}>
-          <MembersSettings environmentId={envId} />
-        </RegistryContext.Provider>,
-      );
-
-      refreshSpy.mockClear();
-      await act(async () => {
-        appAtomRegistry.set(
-          state.accessChangesAtom!,
-          AsyncResult.success({
-            version: 1,
-            revision: 2,
-            type: "snapshot",
-            payload: { pairingLinks: [], clientSessions: [], revision: 2 },
-          }),
-        );
-      });
-
-      await vi.waitFor(() => {
-        expect(refreshSpy).toHaveBeenCalledWith(state.sessionAtom);
-        expect(refreshSpy).toHaveBeenCalledWith(state.membersAtom);
-      });
-    } finally {
-      refreshSpy.mockRestore();
-    }
-  });
-
-  it("renders Share project (invite link) pending invitations list and revokes an invitation", async () => {
-    const pendingId = InvitationId.make("inv-pending-1");
-    setup({
-      session: ownerSession("multi-user"),
-      multiUserSetting: true,
-      membersCapability: true,
-      invitations: [
-        {
-          id: pendingId,
-          email: null,
-          kind: "staff",
-          role: "developer",
-          projectId: projectA,
-          principalId: null,
-          ceiling: [...ceilingScopes("staff")],
-          createdBy: ownerPrincipal.id,
-          createdAt: "2026-01-01T00:00:00.000Z",
-          expiresAt: "2099-01-08T00:00:00.000Z",
-          acceptedAt: null,
-          revokedAt: null,
-        },
-      ],
-    });
-
-    await using _screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <MembersSettings environmentId={envId} />
-      </RegistryContext.Provider>,
-    );
-
-    await expect.element(page.getByText("Share project (invite link)")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Create invite link" })).toBeVisible();
-    await expect.element(page.getByRole("heading", { name: "kotcrm" })).toBeVisible();
-
-    await userEvent.click(page.getByRole("button", { name: "Revoke invitation for kotcrm" }));
-    await vi.waitFor(() =>
-      expect(state.revokeInvitation).toHaveBeenCalledWith({
-        environmentId: envId,
-        input: { id: pendingId },
-      }),
-    );
+    await expect.element(page.getByText("Add Alex Dev to project")).toBeVisible();
+    await userEvent.click(page.getByRole("combobox", { name: "Invitation project" }));
+    const projectOptions = page.getByRole("option").elements();
+    expect(projectOptions).toHaveLength(1);
+    expect(projectOptions[0]?.textContent).toContain("kotcrm");
   });
 });
