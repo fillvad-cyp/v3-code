@@ -96,10 +96,10 @@
 
 | Платформа                           | Архитектура             | Скачать                                                                                                                    | Примечание                                                |
 | :---------------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------- |
-| **Windows**                         | `x64` (Intel / AMD)     | **[V3-Code-0.2.4-x64.exe](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-x64.exe)**         | Обычный установщик для Windows 10/11                      |
-| **macOS**                           | Apple Silicon (`M1–M4`) | **[V3-Code-0.2.4-arm64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-arm64.zip)**     | Готовый `V3 Code.app` для Mac на M-чипах                  |
-| **macOS**                           | Intel (`x64`)           | **[V3-Code-0.2.4-x64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-x64.zip)**         | Готовый `V3 Code.app` для Mac на Intel                    |
-| **Linux** (VPS / сервер / локально) | `x64` (CLI + Web UI)    | **[v3-0.2.4-linux-x64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/latest/download/v3-0.2.4-linux-x64.tar.gz)** | Готовый сервер + Web UI на порту `3873`, Node.js не нужен |
+| **Windows**                         | `x64` (Intel / AMD)     | **[V3-Code-0.2.5-x64.exe](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.5-x64.exe)**         | Обычный установщик для Windows 10/11                      |
+| **macOS**                           | Apple Silicon (`M1–M4`) | **[V3-Code-0.2.5-arm64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.5-arm64.zip)**     | Готовый `V3 Code.app` для Mac на M-чипах                  |
+| **macOS**                           | Intel (`x64`)           | **[V3-Code-0.2.5-x64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.5-x64.zip)**         | Готовый `V3 Code.app` для Mac на Intel                    |
+| **Linux** (VPS / сервер / локально) | `x64` (CLI + Web UI)    | **[v3-0.2.5-linux-x64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/latest/download/v3-0.2.5-linux-x64.tar.gz)** | Готовый сервер + Web UI на порту `3873`, Node.js не нужен |
 
 > **Примечание:** имя файла содержит версию — при выходе нового релиза берите актуальные файлы на странице **[Releases → Latest](https://github.com/fillvad-cyp/v3-code/releases/latest)** (контрольные суммы — **[SHA256SUMS.txt](https://github.com/fillvad-cyp/v3-code/releases/latest/download/SHA256SUMS.txt)**).
 >

@@ -96,10 +96,10 @@ Prebuilt binaries are always available at **[Releases → Latest](https://github
 
 | Platform                       | Architecture            | Download                                                                                                                   | Notes                                                        |
 | :----------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------- |
-| **Windows**                    | `x64` (Intel / AMD)     | **[V3-Code-0.2.4-x64.exe](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-x64.exe)**         | Standard installer for Windows 10/11                         |
-| **macOS**                      | Apple Silicon (`M1–M4`) | **[V3-Code-0.2.4-arm64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-arm64.zip)**     | Ready-to-run `V3 Code.app` for Apple Silicon                 |
-| **macOS**                      | Intel (`x64`)           | **[V3-Code-0.2.4-x64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-x64.zip)**         | Ready-to-run `V3 Code.app` for Intel Macs                    |
-| **Linux** (VPS / server / CLI) | `x64` (CLI + Web UI)    | **[v3-0.2.4-linux-x64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/latest/download/v3-0.2.4-linux-x64.tar.gz)** | Standalone server + Web UI on port `3873`, no Node.js needed |
+| **Windows**                    | `x64` (Intel / AMD)     | **[V3-Code-0.2.5-x64.exe](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.5-x64.exe)**         | Standard installer for Windows 10/11                         |
+| **macOS**                      | Apple Silicon (`M1–M4`) | **[V3-Code-0.2.5-arm64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.5-arm64.zip)**     | Ready-to-run `V3 Code.app` for Apple Silicon                 |
+| **macOS**                      | Intel (`x64`)           | **[V3-Code-0.2.5-x64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.5-x64.zip)**         | Ready-to-run `V3 Code.app` for Intel Macs                    |
+| **Linux** (VPS / server / CLI) | `x64` (CLI + Web UI)    | **[v3-0.2.5-linux-x64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/latest/download/v3-0.2.5-linux-x64.tar.gz)** | Standalone server + Web UI on port `3873`, no Node.js needed |
 
 > **Note:** Asset filenames include the version number — grab the current filenames from **[Releases → Latest](https://github.com/fillvad-cyp/v3-code/releases/latest)** when a newer release ships (checksums: **[SHA256SUMS.txt](https://github.com/fillvad-cyp/v3-code/releases/latest/download/SHA256SUMS.txt)**).
 >
