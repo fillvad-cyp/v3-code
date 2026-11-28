@@ -8,7 +8,7 @@
 
 <br />
 
-[![Release](https://img.shields.io/badge/release-v0.2.0-10B981?style=flat-square)](https://github.com/fillvad-cyp/v3-code/releases/tag/v0.2.0)
+[![Release](https://img.shields.io/github/v/release/fillvad-cyp/v3-code?style=flat-square)](https://github.com/fillvad-cyp/v3-code/releases/latest)
 [![Telemetry](https://img.shields.io/badge/tracking-0%20bytes-059669?style=flat-square)](#v3-code-vs-t3-code)
 [![Cloud](https://img.shields.io/badge/cloud%20lock--in-none-059669?style=flat-square)](#v3-code-vs-t3-code)
 [![Platforms](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iPhone-0F172A?style=flat-square)](#download)
@@ -92,40 +92,36 @@ Run `v3 --ghost` and everything lives **in RAM only**. No logs, no disk history.
 
 ## Download
 
-Prebuilt installers for every platform are in **[Releases → `v0.2.0`](https://github.com/fillvad-cyp/v3-code/releases/tag/v0.2.0)** with **[SHA256SUMS.txt](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/SHA256SUMS.txt)**.
+Prebuilt binaries are always available at **[Releases → Latest](https://github.com/fillvad-cyp/v3-code/releases/latest)** (always the latest version; checksums: **[SHA256SUMS.txt](https://github.com/fillvad-cyp/v3-code/releases/latest/download/SHA256SUMS.txt)**).
 
-### Desktop & Mobile
+| Platform                       | Architecture            | Download                                                                                                                   | Notes                                                        |
+| :----------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------- |
+| **Windows**                    | `x64` (Intel / AMD)     | **[V3-Code-0.2.4-x64.exe](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-x64.exe)**         | Standard installer for Windows 10/11                         |
+| **macOS**                      | Apple Silicon (`M1–M4`) | **[V3-Code-0.2.4-arm64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-arm64.zip)**     | Ready-to-run `V3 Code.app` for Apple Silicon                 |
+| **macOS**                      | Intel (`x64`)           | **[V3-Code-0.2.4-x64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-x64.zip)**         | Ready-to-run `V3 Code.app` for Intel Macs                    |
+| **Linux** (VPS / server / CLI) | `x64` (CLI + Web UI)    | **[v3-0.2.4-linux-x64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/latest/download/v3-0.2.4-linux-x64.tar.gz)** | Standalone server + Web UI on port `3873`, no Node.js needed |
 
-| Platform                  | Architecture            | Download                                                                                                                           |   Size | Notes                                        |
-| :------------------------ | :---------------------- | :--------------------------------------------------------------------------------------------------------------------------------- | -----: | :------------------------------------------- |
-| **Windows**               | `x64`                   | **[V3-Code-0.2.0-x64.exe](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-x64.exe)**                 | 200 MB | Standard installer for Windows 10/11         |
-| **Windows**               | `arm64`                 | **[V3-Code-0.2.0-arm64.exe](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-arm64.exe)**             | 183 MB | Installer for Windows on ARM                 |
-| **macOS**                 | Apple Silicon (`M1–M4`) | **[V3-Code-0.2.0-arm64.zip](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-arm64.zip)**             | 212 MB | Ready-to-run `V3 Code.app` for Apple Silicon |
-| **macOS**                 | Intel (`x64`)           | **[V3-Code-0.2.0-x64.zip](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-x64.zip)**                 | 217 MB | Ready-to-run `V3 Code.app` for Intel Macs    |
-| **Linux** (any distro)    | `x86_64`                | **[V3-Code-0.2.0-x86_64.AppImage](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-x86_64.AppImage)** | 239 MB | Portable AppImage (`chmod +x`)               |
-| **Linux** (Debian/Ubuntu) | `amd64`                 | **[V3-Code-0.2.0-amd64.deb](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-amd64.deb)**             | 195 MB | System `.deb` package (`v3code`)             |
-| **Android**               | All common CPUs         | **[V3-Code-0.2.0-android.apk](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-android.apk)**         | 195 MB | Ready-to-install APK                         |
-| **iPhone / iPad**         | Safari (PWA)            | Open your V3 Code server in Safari                                                                                                 |   0 MB | Guided Add to Home Screen popup, fullscreen  |
-
-### Standalone Server + Web UI (Zero Node.js Required)
-
-Single-file server + embedded Web UI listening on port `3873`:
-
-- **[v3-0.2.0-linux-x64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/v3-0.2.0-linux-x64.tar.gz)** (177 MB)
-- **[v3-0.2.0-darwin-arm64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/v3-0.2.0-darwin-arm64.tar.gz)** (143 MB) / **[v3-0.2.0-darwin-x64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/v3-0.2.0-darwin-x64.tar.gz)** (146 MB)
-- **[v3-0.2.0-win32-x64.zip](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/v3-0.2.0-win32-x64.zip)** (161 MB) / **[v3-0.2.0-win32-arm64.zip](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/v3-0.2.0-win32-arm64.zip)** (134 MB)
+> **Note:** Asset filenames include the version number — grab the current filenames from **[Releases → Latest](https://github.com/fillvad-cyp/v3-code/releases/latest)** when a newer release ships (checksums: **[SHA256SUMS.txt](https://github.com/fillvad-cyp/v3-code/releases/latest/download/SHA256SUMS.txt)**).
+>
+> **iPhone / iPad:** No download required — open your V3 Code server in Safari (PWA, Add to Home Screen).
+> **Other builds** (Linux `.deb` / `.AppImage`, Android `.apk`, Windows `arm64`, macOS/Windows CLI) are also available on request or can be built from source.
 
 <details>
-<summary><strong>Quick Install Guide (Windows, macOS, Linux, Android, iPhone)</strong></summary>
+<summary><strong>Quick Install Guide (Windows, macOS, Linux, iPhone)</strong></summary>
 
-- **Windows:** Run the `.exe`. Since this independent build isn't signed with a paid certificate, click **More info → Run anyway** in SmartScreen.
-- **macOS:** Unzip, drag `V3 Code.app` to `/Applications`, and run once:
+- **Windows:** Run `V3-Code-<version>-x64.exe`. Since this independent build isn't signed with a paid certificate, click **More info → Run anyway** in SmartScreen.
+- **macOS:** Unzip `V3-Code-<version>-arm64.zip` (Apple Silicon) or `V3-Code-<version>-x64.zip` (Intel), drag `V3 Code.app` to `/Applications`, and run once:
   ```bash
   xattr -cr "/Applications/V3 Code.app"
   codesign --force --deep --sign - "/Applications/V3 Code.app"
   ```
-- **Linux:** `sudo apt install ./V3-Code-0.2.0-amd64.deb` or `chmod +x V3-Code-0.2.0-x86_64.AppImage && ./V3-Code-0.2.0-x86_64.AppImage`
-- **Android:** Download and open `V3-Code-0.2.0-android.apk` (or `adb install -r V3-Code-0.2.0-android.apk`).
+- **Linux (Server / CLI `v3`):**
+  ```bash
+  tar -xzf v3-<version>-linux-x64.tar.gz
+  cd v3-<version>-linux-x64
+  ./v3
+  # Open http://127.0.0.1:3873 in your browser
+  ```
 - **iPhone / iPad:** Open your V3 server in **Safari** → tap **Share → Add to Home Screen** → launch from your Home Screen like a native app.
 
 </details>

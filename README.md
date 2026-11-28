@@ -8,7 +8,7 @@
 
 <br />
 
-[![Release](https://img.shields.io/badge/release-v0.2.0-10B981?style=flat-square)](https://github.com/fillvad-cyp/v3-code/releases/tag/v0.2.0)
+[![Release](https://img.shields.io/github/v/release/fillvad-cyp/v3-code?style=flat-square)](https://github.com/fillvad-cyp/v3-code/releases/latest)
 [![Telemetry](https://img.shields.io/badge/слежка-0%20байт-059669?style=flat-square)](#v3-code-vs-t3-code--в-чём-разница)
 [![Cloud](https://img.shields.io/badge/чужие%20облака-отключены-059669?style=flat-square)](#v3-code-vs-t3-code--в-чём-разница)
 [![Platforms](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iPhone-0F172A?style=flat-square)](#скачать-для-вашего-устройства)
@@ -92,63 +92,44 @@
 
 ## Скачать для вашего устройства
 
-Все готовые сборки лежат в **[Releases → `v0.2.0`](https://github.com/fillvad-cyp/v3-code/releases/tag/v0.2.0)** (контрольные суммы: **[SHA256SUMS.txt](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/SHA256SUMS.txt)**). Просто нажми на свою систему — скачивание начнётся сразу.
+Все готовые сборки лежат в **[Releases → Latest](https://github.com/fillvad-cyp/v3-code/releases/latest)** (всегда последняя версия; контрольные суммы — **[SHA256SUMS.txt](https://github.com/fillvad-cyp/v3-code/releases/latest/download/SHA256SUMS.txt)**).
 
-### Компьютеры и телефоны
+| Платформа                           | Архитектура             | Скачать                                                                                                                    | Примечание                                                |
+| :---------------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------- |
+| **Windows**                         | `x64` (Intel / AMD)     | **[V3-Code-0.2.4-x64.exe](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-x64.exe)**         | Обычный установщик для Windows 10/11                      |
+| **macOS**                           | Apple Silicon (`M1–M4`) | **[V3-Code-0.2.4-arm64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-arm64.zip)**     | Готовый `V3 Code.app` для Mac на M-чипах                  |
+| **macOS**                           | Intel (`x64`)           | **[V3-Code-0.2.4-x64.zip](https://github.com/fillvad-cyp/v3-code/releases/latest/download/V3-Code-0.2.4-x64.zip)**         | Готовый `V3 Code.app` для Mac на Intel                    |
+| **Linux** (VPS / сервер / локально) | `x64` (CLI + Web UI)    | **[v3-0.2.4-linux-x64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/latest/download/v3-0.2.4-linux-x64.tar.gz)** | Готовый сервер + Web UI на порту `3873`, Node.js не нужен |
 
-| Устройство                  | Архитектура                | Скачать                                                                                                                            | Размер | Примечание                                        |
-| :-------------------------- | :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- | -----: | :------------------------------------------------ |
-| **Windows**                 | `x64` (Intel / AMD)        | **[V3-Code-0.2.0-x64.exe](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-x64.exe)**                 | 200 MB | Обычный установщик для Windows 10/11              |
-| **Windows**                 | `arm64` (Snapdragon / ARM) | **[V3-Code-0.2.0-arm64.exe](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-arm64.exe)**             | 183 MB | Установщик для Windows на ARM                     |
-| **macOS**                   | Apple Silicon (`M1–M4`)    | **[V3-Code-0.2.0-arm64.zip](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-arm64.zip)**             | 212 MB | Готовый `V3 Code.app` для Mac на M-чипах          |
-| **macOS**                   | Intel (`x64`)              | **[V3-Code-0.2.0-x64.zip](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-x64.zip)**                 | 217 MB | Готовый `V3 Code.app` для Mac на Intel            |
-| **Linux** (любой)           | `x86_64`                   | **[V3-Code-0.2.0-x86_64.AppImage](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-x86_64.AppImage)** | 239 MB | Запуск без установки (`chmod +x`)                 |
-| **Linux** (Debian / Ubuntu) | `amd64`                    | **[V3-Code-0.2.0-amd64.deb](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-amd64.deb)**             | 195 MB | Системный пакет `v3code`                          |
-| **Android**                 | Все популярные процессоры  | **[V3-Code-0.2.0-android.apk](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/V3-Code-0.2.0-android.apk)**         | 195 MB | Готовый APK, скачал и установил                   |
-| **iPhone / iPad**           | Safari (PWA)               | Открыть адрес сервера в Safari                                                                                                     |   0 MB | Поп-ап «На экран „Домой“», работает на весь экран |
-
-### Для серверов и терминала (CLI + Web UI, Node.js не нужен)
-
-Один готовый файл — запускаешь, и у тебя сразу работает сервер с веб-интерфейсом на порту `3873`:
-
-| Платформа                           | Архитектура             | Скачать                                                                                                                          | Размер |
-| :---------------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------------------------- | -----: |
-| **Linux** (VPS / сервер / локально) | `x64`                   | **[v3-0.2.0-linux-x64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/v3-0.2.0-linux-x64.tar.gz)**       | 177 MB |
-| **macOS**                           | Apple Silicon (`arm64`) | **[v3-0.2.0-darwin-arm64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/v3-0.2.0-darwin-arm64.tar.gz)** | 143 MB |
-| **macOS**                           | Intel (`x64`)           | **[v3-0.2.0-darwin-x64.tar.gz](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/v3-0.2.0-darwin-x64.tar.gz)**     | 146 MB |
-| **Windows**                         | `x64`                   | **[v3-0.2.0-win32-x64.zip](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/v3-0.2.0-win32-x64.zip)**             | 161 MB |
-| **Windows**                         | `arm64`                 | **[v3-0.2.0-win32-arm64.zip](https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.0/v3-0.2.0-win32-arm64.zip)**         | 134 MB |
+> **Примечание:** имя файла содержит версию — при выходе нового релиза берите актуальные файлы на странице **[Releases → Latest](https://github.com/fillvad-cyp/v3-code/releases/latest)** (контрольные суммы — **[SHA256SUMS.txt](https://github.com/fillvad-cyp/v3-code/releases/latest/download/SHA256SUMS.txt)**).
+>
+> **iPhone / iPad:** установка без скачивания — просто откройте адрес вашего V3-сервера в Safari (PWA, «На экран „Домой“»).
+> **Другие сборки** (Linux `.deb` / `.AppImage`, Android `.apk`, Windows `arm64`, CLI для macOS/Windows) также доступны по запросу или собираются из исходников.
 
 <details>
-<summary><strong>Как установить на Windows, macOS, Linux, Android и iPhone</strong></summary>
+<summary><strong>Как установить на Windows, macOS, Linux и iPhone</strong></summary>
 
 #### Windows
 
-Запустите `V3-Code-0.2.0-x64.exe` (или `arm64`). Так как независимая сборка не подписана платным сертификатом Microsoft, в окне SmartScreen нажмите **«Подробнее» → «Выполнить в любом случае»**.
+Запустите `V3-Code-<версия>-x64.exe`. Так как независимая сборка не подписана платным сертификатом Microsoft, в окне SmartScreen нажмите **«Подробнее» → «Выполнить в любом случае»**.
 
 #### macOS
 
-Распакуйте `.zip` и перетащите `V3 Code.app` в папку **Программы (`/Applications`)**. Перед первым запуском один раз выполните в терминале:
+Распакуйте `V3-Code-<версия>-arm64.zip` (Apple Silicon) или `V3-Code-<версия>-x64.zip` (Intel) и перетащите `V3 Code.app` в папку **Программы (`/Applications`)**. Перед первым запуском один раз выполните в терминале:
 
 ```bash
 xattr -cr "/Applications/V3 Code.app"
 codesign --force --deep --sign - "/Applications/V3 Code.app"
 ```
 
-#### Linux
+#### Linux (сервер / CLI `v3`)
 
 ```bash
-# Debian / Ubuntu
-sudo apt install ./V3-Code-0.2.0-amd64.deb
-
-# Любой другой дистрибутив
-chmod +x V3-Code-0.2.0-x86_64.AppImage
-./V3-Code-0.2.0-x86_64.AppImage
+tar -xzf v3-<версия>-linux-x64.tar.gz
+cd v3-<версия>-linux-x64
+./v3
+# Откройте http://127.0.0.1:3873 в браузере
 ```
-
-#### Android
-
-Скачайте `V3-Code-0.2.0-android.apk` на телефон и откройте файл (либо через `adb install -r V3-Code-0.2.0-android.apk`).
 
 #### iPhone / iPad (без App Store и Xcode)
 
@@ -156,14 +137,6 @@ chmod +x V3-Code-0.2.0-x86_64.AppImage
 2. Сразу появится подсказка **«Добавить V3 Code на экран „Домой“»**.
 3. Нажмите **«Поделиться» (`□↑`) → «На экран „Домой“» → «Добавить»**.
 4. Запускайте V3 Code с рабочего стола как обычное приложение.
-
-#### Сервер / CLI (`v3`)
-
-```bash
-tar -xzf v3-0.2.0-linux-x64.tar.gz
-./v3-0.2.0-linux-x64/v3
-# Откройте http://127.0.0.1:3873 в браузере
-```
 
 </details>
 
