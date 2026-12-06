@@ -9,6 +9,7 @@ import type { OpencodeClient, ToolPart } from "@opencode-ai/sdk/v2";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import {
   CheckpointId,
+  EnvironmentId,
   NodeId,
   ProjectId,
   ProviderInstanceId,
@@ -5399,4 +5400,121 @@ it.effect("refuses a session on a server version the policy rates broken", () =>
       McpProviderSessions.layer,
     ]),
   ),
+);
+
+it.effect.each([
+  {
+    label: "2.2.9",
+    version: "2.2.9" as string | undefined,
+    expectedHeaders: { Authorization: "Bearer thread-credential" },
+  },
+  {
+    label: "2.3.0",
+    version: "2.3.0" as string | undefined,
+    expectedHeaders: {
+      Authorization: "Bearer thread-credential",
+      "t3-tool-exposure": "deferred",
+    },
+  },
+  {
+    label: "2.3.2",
+    version: "2.3.2" as string | undefined,
+    expectedHeaders: {
+      Authorization: "Bearer thread-credential",
+      "t3-tool-exposure": "deferred",
+    },
+  },
+  {
+    label: "unknown",
+    version: "unknown" as string | undefined,
+    expectedHeaders: { Authorization: "Bearer thread-credential" },
+  },
+  {
+    label: "undefined",
+    version: undefined as string | undefined,
+    expectedHeaders: { Authorization: "Bearer thread-credential" },
+  },
+])(
+  "sends deferred MCP tool exposure header only for OpenCode >= 2.3.0 ($label)",
+  ({ version, expectedHeaders }) =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const instanceId = ProviderInstanceId.make("opencode-mcp-exposure");
+      const threadId = ThreadId.make(`thread-opencode-mcp-exposure-${version ?? "none"}`);
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment:opencode-mcp-exposure"),
+        threadId,
+        providerSessionId: "mcp:opencode-mcp-exposure",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer thread-credential",
+        browserToolsAvailable: false,
+      });
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+
+      const mcpAddCalls: Array<unknown> = [];
+      const events = asyncEventStream();
+      const client = {
+        event: {
+          subscribe: async (_input: unknown, options?: { signal?: AbortSignal }) => {
+            options?.signal?.addEventListener("abort", () => events.close(), { once: true });
+            return { stream: events.stream };
+          },
+        },
+        mcp: {
+          add: async (input: unknown) => {
+            mcpAddCalls.push(input);
+            return { data: true };
+          },
+        },
+      };
+      const adapter = yield* makeOpenCodeAdapterV2({
+        instanceId,
+        settings: OPEN_CODE_TEST_SETTINGS,
+        environment: {},
+      }).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+          connectToOpenCodeServer: () =>
+            Effect.succeed({
+              url: "http://test.invalid",
+              version,
+              external: false,
+              exitCode: null,
+            }),
+          createOpenCodeSdkClient: () => client,
+        } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
+        Effect.provideService(ProviderHost.ProviderHost, {
+          paths: { cwd: "/workspace" },
+          resolveAttachmentPath: () => null,
+          compatibility: () => Effect.undefined,
+        } as unknown as ProviderHost.ProviderHost["Service"]),
+      );
+
+      yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("session-opencode-mcp-exposure"),
+        modelSelection: { instanceId, model: "anthropic/claude-sonnet", options: [] },
+        runtimePolicy: runtimePolicy("full-access", { cwd: "/workspace" }),
+      });
+
+      assert.deepEqual(mcpAddCalls, [
+        {
+          name: "t3-code",
+          config: {
+            type: "remote",
+            url: "http://127.0.0.1:3773/mcp",
+            headers: expectedHeaders,
+            oauth: false,
+          },
+        },
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide([
+        NodeServices.layer,
+        TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
+        IdAllocator.layer,
+        McpProviderSessions.layer,
+      ]),
+    ),
 );

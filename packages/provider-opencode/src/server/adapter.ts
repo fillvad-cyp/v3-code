@@ -12,6 +12,7 @@ import type {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import {
   type AgentFeedbackMode,
   defaultInstanceIdForDriver,
@@ -60,6 +61,7 @@ import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
   structuralProtocolMethod,
@@ -92,6 +94,22 @@ export const OPENCODE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(OPENCODE_
 export const OPENCODE_SDK_PROTOCOL = "opencode-sdk.sse" as const;
 const DEFAULT_OPENCODE_SETTINGS = Schema.decodeSync(OpenCodeSettings)({});
 const OPENCODE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+const OPENCODE_DEFERRED_MCP_TOOLS_MIN_VERSION = "2.3.0";
+
+// OpenCode reloads MCP tools on `notifications/tools/list_changed` starting in 2.3.0.
+export function openCodeMcpHeaders(
+  authorizationHeader: string,
+  version: string | undefined,
+): Record<string, string> {
+  const deferTools =
+    typeof version === "string" &&
+    parseSemver(version) !== null &&
+    compareSemverVersions(version, OPENCODE_DEFERRED_MCP_TOOLS_MIN_VERSION) >= 0;
+  return {
+    Authorization: authorizationHeader,
+    ...(deferTools ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred" } : {}),
+  };
+}
 
 const makeOpenCodeMessageId = Effect.fnUntraced(function* (
   clock: Ref.Ref<{ readonly epochMillis: number; readonly counter: number }>,
@@ -1105,7 +1123,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               config: {
                 type: "remote",
                 url: mcpSession.endpoint,
-                headers: { Authorization: mcpSession.authorizationHeader },
+                headers: openCodeMcpHeaders(mcpSession.authorizationHeader, connection.version),
                 oauth: false,
               },
             }),

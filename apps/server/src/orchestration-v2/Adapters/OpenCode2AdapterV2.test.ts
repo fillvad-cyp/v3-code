@@ -43,6 +43,7 @@ import { TestClock } from "effect/testing";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -325,7 +326,7 @@ const colorForm = {
 const resumed = (
   entries: ReadonlyArray<ProviderReplayEntry>,
   options?: {
-    readonly version?: "2.2.1" | "2.2.5" | "2.2.6";
+    readonly version?: "2.2.1" | "2.2.5" | "2.2.6" | "2.3.0" | "2.3.2" | "unknown";
     readonly shellRecovery?: ReadonlyArray<ProviderReplayEntry>;
     readonly lastRunOrdinal?: number;
     readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
@@ -350,14 +351,14 @@ const resumed = (
         out("session.get", { sessionID: SESSION }),
         replyData("session.get", sessionInfo()),
         ...noOpenRequests,
-        ...(options?.version === "2.2.5" || options?.version === "2.2.6"
+        ...(options?.version !== undefined && compareSemverVersions(options.version, "2.2.5") >= 0
           ? [out("rpc.call", "<any>"), reply("rpc.call", { output: null })]
           : []),
         ...(options?.shellRecovery ??
           (options?.version === undefined
             ? []
             : [
-                ...(options.version === "2.2.6"
+                ...(compareSemverVersions(options.version, "2.2.6") >= 0
                   ? [out("job.list", { kind: "shell" }), reply("job.list", { data: [] })]
                   : emptyShellInventory),
               ])),
@@ -5889,6 +5890,72 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       assert.equal((yield* Fiber.join(terminal))?.status, "completed");
       yield* runtime.unloadThread!({ providerThread: thread });
     }),
+  );
+
+  it.effect.each([
+    {
+      version: "2.2.6" as const,
+      expectedHeaders: { Authorization: "Bearer thread-credential" },
+    },
+    {
+      version: "2.3.0" as const,
+      expectedHeaders: {
+        Authorization: "Bearer thread-credential",
+        "t3-tool-exposure": "deferred",
+      },
+    },
+    {
+      version: "2.3.2" as const,
+      expectedHeaders: {
+        Authorization: "Bearer thread-credential",
+        "t3-tool-exposure": "deferred",
+      },
+    },
+    {
+      version: "unknown" as const,
+      expectedHeaders: { Authorization: "Bearer thread-credential" },
+    },
+  ])(
+    "sends deferred MCP tool exposure header only for OpenCode >= 2.3.0 ($version)",
+    ({ version, expectedHeaders }) =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* mcpSessions.set({
+          environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+          threadId,
+          providerSessionId: "mcp:opencode2-adapter",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer thread-credential",
+          browserToolsAvailable: false,
+        });
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const server = "t3-code-thread_opencode2-adapter";
+        const { runtime, thread } = yield* resumed(
+          [
+            out("mcp.add", {
+              server,
+              "location[directory]": WORK,
+              config: {
+                type: "remote",
+                url: "http://127.0.0.1:3773/mcp",
+                headers: expectedHeaders,
+                oauth: false,
+              },
+            }),
+            reply("mcp.add", null),
+            out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+            promptAccepted,
+            event("session.execution.succeeded", { sessionID: SESSION }),
+            out("mcp.remove", { server, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+          ],
+          { version },
+        );
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn(turnInput(thread));
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      }),
   );
 
   // regression: #16142 OpenCode 2 threads were missing T3 Code's MCP tools

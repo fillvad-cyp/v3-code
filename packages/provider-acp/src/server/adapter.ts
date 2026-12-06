@@ -1103,13 +1103,20 @@ function acpMcpContext(
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
   }
+  const customBridgeBin = process.env.T3_ACP_MCP_BRIDGE_BIN?.trim();
+  const bridgeCommand =
+    customBridgeBin && customBridgeBin.length > 0 ? customBridgeBin : self.command;
+  const bridgeArgs =
+    customBridgeBin && customBridgeBin.length > 0
+      ? []
+      : [...selfInvocationArgs(self, ["acp-mcp-bridge"])];
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [
       {
         name: "t3-code",
-        command: self.command,
-        args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+        command: bridgeCommand,
+        args: bridgeArgs,
         env: [
           { name: "ELECTRON_RUN_AS_NODE", value: "1" },
           { name: "T3_ACP_MCP_ENDPOINT", value: session.endpoint },
