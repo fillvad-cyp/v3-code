@@ -12,6 +12,7 @@ import {
   type OrchestrationV2Notification,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -68,6 +69,44 @@ const delegatedProjection = (disposition: "open" | "stopped" | "disposed" = "ope
     ],
   }) as unknown as OrchestrationV2ThreadProjection;
 
+const openCodeWake = {
+  ...request(),
+  driver: ProviderDriverKind.make("opencode"),
+  delegatedCompletion: { parentRunId, generation: 1, messageId: delegatedMessageId },
+};
+
+function siblingProjection(
+  statuses: ReadonlyArray<"running" | "completed" | "failed">,
+  model = "refuseless-main/kimi-k3.1-pro-abliterated",
+) {
+  const modelSelection = { instanceId: ProviderInstanceId.make("opencode"), model };
+  const subagents = statuses.map((status, index) => ({
+    id: `task-${index}`,
+    runId: parentRunId,
+    origin: "app_owned",
+    status,
+    completedAt: status === "running" ? null : DateTime.makeUnsafe(index * 10_000),
+    completionDelivery: { state: status === "running" ? "pending" : "claimed" },
+  }));
+  const taskIds = subagents.filter((task) => task.completedAt !== null).map((task) => task.id);
+  return {
+    ...projection,
+    thread: { ...projection.thread, modelSelection },
+    subagents,
+    runs: [
+      {
+        id: parentRunId,
+        modelSelection,
+        delegatedCompletion: {
+          disposition: "open",
+          nextGeneration: 2,
+          delivery: { generation: 1, messageId: delegatedMessageId, taskIds },
+        },
+      },
+    ],
+  } as unknown as OrchestrationV2ThreadProjection;
+}
+
 const makeGuard = Effect.fnUntraced(function* (completed?: Deferred.Deferred<void>) {
   const generation = yield* Ref.make(0);
   const permit = yield* Semaphore.make(1);
@@ -115,6 +154,102 @@ function layerTest(input: {
 }
 
 describe("ProviderContinuationService", () => {
+  it.effect("combines Kimi sibling results until 30 seconds after the first completion", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Queue.unbounded<unknown>();
+      let state = siblingProjection(["completed", "running", "running"]);
+      yield* Effect.gen(function* () {
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer(openCodeWake);
+        yield* TestClock.adjust("10 seconds");
+        state = siblingProjection(["completed", "completed", "running"]);
+        yield* requests.offer(openCodeWake);
+        yield* TestClock.adjust("19 seconds");
+        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
+        yield* TestClock.adjust("1 second");
+        const command = (yield* Queue.take(dispatched)) as {
+          delegatedCompletion: { taskIds: readonly string[] };
+        };
+        assert.deepEqual(command.delegatedCompletion.taskIds, ["task-0", "task-1"]);
+        yield* TestClock.adjust("30 seconds");
+        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
+      }).pipe(
+        Effect.provide(layerTest({ dispatched, getThreadRecords: () => Effect.succeed(state) })),
+        Effect.scoped,
+      );
+    }),
+  );
+
+  it.effect.each(["completed", "failed"] as const)(
+    "flushes a Kimi batch immediately when a sibling is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const dispatched = yield* Queue.unbounded<unknown>();
+        const model = "refuseless/kimi-k3.1-pro-abliterated";
+        const remaining = outcome === "failed" ? (["running"] as const) : [];
+        let state = siblingProjection(["completed", "running", ...remaining], model);
+        yield* Effect.gen(function* () {
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          yield* requests.offer(openCodeWake);
+          yield* TestClock.adjust("10 seconds");
+          assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
+          state = siblingProjection(["completed", outcome, ...remaining], model);
+          yield* requests.offer(openCodeWake);
+          const command = (yield* Queue.take(dispatched)) as {
+            delegatedCompletion: { taskIds: readonly string[] };
+          };
+          assert.deepEqual(command.delegatedCompletion.taskIds, ["task-0", "task-1"]);
+          yield* TestClock.adjust("30 seconds");
+          assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
+        }).pipe(
+          Effect.provide(layerTest({ dispatched, getThreadRecords: () => Effect.succeed(state) })),
+          Effect.scoped,
+        );
+      }),
+  );
+
+  it.effect("rechecks a delayed delivery after recovery and respects a stopped cohort", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Queue.unbounded<unknown>();
+      let state = siblingProjection(["completed", "running"]);
+      yield* Effect.gen(function* () {
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* TestClock.adjust("20 seconds");
+        yield* requests.offer(openCodeWake);
+        yield* TestClock.adjust("9 seconds");
+        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
+        state = delegatedProjection("stopped");
+        yield* TestClock.adjust("2 seconds");
+        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
+      }).pipe(
+        Effect.provide(layerTest({ dispatched, getThreadRecords: () => Effect.succeed(state) })),
+        Effect.scoped,
+      );
+    }),
+  );
+
+  it.effect("does not hold a different model, driver, or non-delegated request", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Queue.unbounded<unknown>();
+      let state = siblingProjection(["completed", "running"], "refuseless/glm-5.3-abliterated");
+      yield* Effect.gen(function* () {
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer(openCodeWake);
+        yield* Queue.take(dispatched);
+        state = siblingProjection(["completed", "running"]);
+        yield* requests.offer({ ...openCodeWake, driver });
+        yield* Queue.take(dispatched);
+        yield* requests.offer(openCodeWake);
+        yield* requests.offer({ ...request(undefined, "question"), driver: openCodeWake.driver });
+        const command = (yield* Queue.take(dispatched)) as { text: string };
+        assert.equal(command.text, "question");
+      }).pipe(
+        Effect.provide(layerTest({ dispatched, getThreadRecords: () => Effect.succeed(state) })),
+        Effect.scoped,
+      );
+    }),
+  );
+
   it.effect("recovers an unaccepted persisted steer using the same delivery identity", () =>
     Effect.gen(function* () {
       const dispatched = yield* Queue.unbounded<unknown>();

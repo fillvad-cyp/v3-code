@@ -1,10 +1,15 @@
 import {
   CommandId,
   type MessageId,
+  type OrchestrationV2DelegatedCompletionDelivery,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -13,6 +18,7 @@ import * as Stream from "effect/Stream";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { delegatedCompletionWindowMs } from "../provider/delegatedCompletionWindow.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
@@ -47,7 +53,33 @@ function currentDelegatedCompletionDelivery(
   ) {
     return undefined;
   }
-  return delivery;
+  return { delivery, sourceRun };
+}
+
+function remainingBatchDelay(
+  delivery: OrchestrationV2DelegatedCompletionDelivery,
+  siblings: readonly OrchestrationV2Subagent[],
+  now: number,
+  windowMs: number,
+): number {
+  const pending = new Set(delivery.taskIds);
+  let first = now;
+  let waiting = false;
+  for (const task of siblings) {
+    if (task.origin !== "app_owned") continue;
+    if (pending.delete(task.id)) {
+      if (task.status !== "completed" || task.completedAt === null) return 0;
+      const completed = DateTime.toEpochMillis(task.completedAt);
+      if (completed > now) return 0;
+      first = Math.min(first, completed);
+    } else if (
+      (task.status === "running" || task.status === "pending") &&
+      task.completionDelivery?.state !== "disposed"
+    ) {
+      waiting = true;
+    }
+  }
+  return waiting && pending.size === 0 ? Math.max(0, first + windowMs - now) : 0;
 }
 
 function delegatedCompletionRetryKey(
@@ -65,6 +97,7 @@ export const layer = Layer.effectDiscard(
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const retryAttempts = yield* Ref.make(new Map<string, number>());
+    const batchTimers = yield* FiberMap.make<string, void, never>();
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
 
     const clearRetryAttempt = (key: string) =>
@@ -162,14 +195,45 @@ export const layer = Layer.effectDiscard(
         }
         if (request.delegatedCompletion !== undefined) {
           const retryKey = delegatedCompletionRetryKey(request, request.delegatedCompletion);
-          const delivery = currentDelegatedCompletionDelivery(
+          const current = currentDelegatedCompletionDelivery(
             projection,
             request.delegatedCompletion,
           );
-          if (delivery === undefined) {
+          if (current === undefined) {
+            yield* FiberMap.remove(batchTimers, retryKey);
             yield* clearRetryAttempt(retryKey);
             return;
           }
+          const { delivery, sourceRun } = current;
+          const windowMs = delegatedCompletionWindowMs(
+            request.driver,
+            sourceRun.modelSelection,
+            projection.thread.modelSelection,
+          );
+          if (windowMs > 0 && projection.messages.length === 0) {
+            const { subagents } = yield* threads.getThreadRecords(request.threadId, ["subagents"], {
+              subagentRunIds: [sourceRun.id],
+              omitSettledSubagents: { except: delivery.taskIds },
+            });
+            const delay = remainingBatchDelay(
+              delivery,
+              subagents,
+              yield* Clock.currentTimeMillis,
+              windowMs,
+            );
+            if (delay > 0) {
+              // Keep the durable claim open for siblings. Reoffer outside the thread lock so errors
+              // and questions bypass the timer. Recovery uses the same first completion timestamp.
+              yield* FiberMap.run(
+                batchTimers,
+                retryKey,
+                Effect.sleep(delay).pipe(Effect.andThen(requests.offer(request))),
+                { onlyIfMissing: true },
+              );
+              return;
+            }
+          }
+          yield* FiberMap.remove(batchTimers, retryKey);
           const commandId = yield* ids.allocate.command({
             fixtureName: "delegated-completion",
             commandName: "dispatch",
