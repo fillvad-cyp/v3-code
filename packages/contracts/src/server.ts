@@ -1,3 +1,4 @@
+import { PrincipalLimitControl } from "./membership.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AcpRegistryUrlAuthAction } from "./acpRegistry.ts";
@@ -708,6 +709,7 @@ export const ServerFeatureFlags = Schema.Struct({
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
 export const ServerConfig = Schema.Struct({
+  principalLimitControl: Schema.optionalKey(PrincipalLimitControl),
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
   cwd: TrimmedNonEmptyString,

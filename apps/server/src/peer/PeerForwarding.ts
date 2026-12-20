@@ -1,3 +1,4 @@
+import { LimitControl } from "../identity/LimitControl.ts";
 import {
   type EnvironmentId,
   OrchestratorMcpFailure,
@@ -113,6 +114,7 @@ export const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(f
 });
 
 const make = Effect.gen(function* () {
+  const control = Option.getOrUndefined(yield* Effect.serviceOption(LimitControl));
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
   const crypto = yield* Digest.Digest;
@@ -174,6 +176,24 @@ const make = Effect.gen(function* () {
     params: unknown,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
+    // A linked environment sees only the link identity and cannot enforce our profile.
+    if (control) {
+      yield* control
+        .enforceDelegateTarget(
+          scope.thread?.threadId,
+          { environmentId },
+          scope.thread?.principalId ?? scope.client?.principalId,
+        )
+        .pipe(
+          Effect.mapError(
+            ({ message }) =>
+              new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message,
+              }),
+          ),
+        );
+    }
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;

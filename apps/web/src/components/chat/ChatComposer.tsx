@@ -1,3 +1,5 @@
+import { limitControlBlockReason } from "./limitControlMessages";
+import { useServerConfigs } from "../../state/entities";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -957,6 +959,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsAttachmentUploads,
   ]);
 
+  const limitControl = useServerConfigs().get(environmentId)?.principalLimitControl;
   const {
     providerInstanceEntries,
     selectedProviderEntry,
@@ -969,6 +972,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     composerProviderState,
   } = useComposerProviderModel({
+    limitControl,
     providerStatuses,
     settings,
     activeProjectId,
@@ -986,16 +990,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     lockedInstanceId:
       activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId,
   });
+  const limitBlockReason = limitControlBlockReason(
+    limitControl,
+    providerCatalogKnown,
+    providerStatuses,
+    m,
+  );
   const noProviderAvailable =
-    selectedProviderEntry === undefined && multipleModelSelections === null;
+    limitBlockReason !== null ||
+    (selectedProviderEntry === undefined && multipleModelSelections === null);
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
-  const providerSetupInstanceId = noProviderAvailable
-    ? (unavailableProviderInstanceId ??
-      (lockedProvider === null
-        ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
-        : undefined))
-    : undefined;
+  const providerSetupInstanceId =
+    noProviderAvailable && !limitBlockReason
+      ? (unavailableProviderInstanceId ??
+        (lockedProvider === null
+          ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
+          : undefined))
+      : undefined;
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -1027,6 +1039,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     m,
   );
   const sendDisabledReason =
+    (activePendingProgress ? null : limitBlockReason) ??
     externalSendDisabledReason ??
     (multipleModelSelections?.length === 0 ? gt("Select at least one model.") : null) ??
     (activePendingProgress
@@ -1061,11 +1074,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   for (const entry of providerInstanceEntries) {
     modelOptionsByInstance.set(
       entry.instanceId,
-      getAppModelOptionsForInstance(
-        settings,
-        entry,
-        entry.instanceId === selectedInstanceId ? selectedModelForPicker : null,
-      ),
+      limitControl
+        ? entry.models.map(({ slug, name, isCustom }) => ({ slug, name, isCustom }))
+        : getAppModelOptionsForInstance(
+            settings,
+            entry,
+            entry.instanceId === selectedInstanceId ? selectedModelForPicker : null,
+          ),
     );
   }
 
@@ -2037,7 +2052,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (speechInput.preparing ? gt("Preparing voice input") : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
-    (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+    (!activePendingProgress &&
+      !limitBlockReason &&
+      (noProviderAvailable || projectSelectionRequired));
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
@@ -3794,7 +3811,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       theme={resolvedTheme}
                     />
                   ) : showProviderUnavailable ? (
-                    gt("Enable a provider in Settings")
+                    (limitBlockReason ?? gt("Enable a provider in Settings"))
                   ) : (
                     gt("Ask anything...")
                   )}
@@ -3992,7 +4009,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           : projectSelectionRequired
                             ? gt("Choose a project above to start a thread")
                             : showProviderUnavailable
-                              ? gt("Enable a provider in Settings to send a message")
+                              ? (limitBlockReason ??
+                                gt("Enable a provider in Settings to send a message"))
                               : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={

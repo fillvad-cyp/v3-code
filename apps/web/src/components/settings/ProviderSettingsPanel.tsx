@@ -135,6 +135,7 @@ import {
   type ProviderOperateAccess,
   resolveRemoteOperateAccess,
   resolveSelectedProviderEnvironmentId,
+  visibleProviderRows,
 } from "./ProviderSettingsPanel.logic";
 
 function providerInstanceName(instance: ProviderInstanceConfig): string {
@@ -591,6 +592,10 @@ export function EnvironmentProviderSettings({
   const toggleModelFavorite = useToggleEnvironmentModelFavorite(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const serverProviders = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+  const limited = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.principalLimitControl != null,
+  );
   // Hide overrides on older servers that silently ignore providerInstances patches.
   const supportsProjectProviderOverrides = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -762,7 +767,7 @@ export function EnvironmentProviderSettings({
     ),
   );
 
-  const rows: InstanceRow[] = [];
+  const candidateRows: InstanceRow[] = [];
   const visibleDriverKinds = new Set<ProviderDriverKind>(
     visibleProviderSettings.map((providerSettings) => providerSettings.provider),
   );
@@ -781,7 +786,7 @@ export function EnvironmentProviderSettings({
         resolveProviderInstanceEnabled(explicitInstance ?? { driver }) ||
         defaultInstanceId === targetInstanceId)
     ) {
-      rows.push({
+      candidateRows.push({
         instanceId: defaultInstanceId,
         explicitInstance,
         driver,
@@ -791,7 +796,7 @@ export function EnvironmentProviderSettings({
     }
     for (const [id, instance] of instancesByDriver.get(providerSettings.provider) ?? []) {
       if (id === defaultInstanceId) continue;
-      rows.push({
+      candidateRows.push({
         instanceId: id,
         explicitInstance: instance,
         driver: instance.driver,
@@ -802,7 +807,7 @@ export function EnvironmentProviderSettings({
   for (const [driver, list] of instancesByDriver) {
     if (visibleDriverKinds.has(driver)) continue;
     for (const [id, instance] of list) {
-      rows.push({
+      candidateRows.push({
         instanceId: id,
         explicitInstance: instance,
         driver: instance.driver,
@@ -811,6 +816,7 @@ export function EnvironmentProviderSettings({
     }
   }
 
+  const rows = visibleProviderRows(candidateRows, serverProviders, limited);
   const targetInstanceMissing =
     targetInstanceId !== undefined &&
     selectedInstanceId === targetInstanceId &&

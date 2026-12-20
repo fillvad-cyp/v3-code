@@ -1,3 +1,4 @@
+import { LimitControl } from "../identity/LimitControl.ts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -317,6 +318,7 @@ export const layer: Layer.Layer<
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+    const control = Option.getOrUndefined(yield* Effect.serviceOption(LimitControl));
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
@@ -661,6 +663,52 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
+      const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
+        function* (failed: {
+          readonly signal: string;
+          readonly title: string;
+          readonly error: Error;
+          readonly message?: string;
+        }) {
+          yield* settleRunBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: failed.signal,
+            status: "failed",
+            now: yield* DateTime.now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item: {
+              type: "error",
+              title: failed.title,
+              failure: makeProviderFailure({
+                cause: failed.error,
+                message: failed.message ?? startFailureMessage(failed.error),
+                class: "provider_error",
+              }),
+            },
+          });
+        },
+      );
+      const verifyRoute = control?.select(
+        input.threadId,
+        { ...run.modelSelection, instanceId: run.providerInstanceId },
+        "execution",
+      );
+      if (verifyRoute) {
+        const route = yield* Effect.result(verifyRoute);
+        if (route._tag === "Failure") {
+          yield* settleStartFailure({
+            signal: "limit-control-denied",
+            title: "Limit control",
+            error: route.failure,
+            message: route.failure.message,
+          });
+          return;
+        }
+      }
       if (
         carriedSideChatHandoffs.length > 0 &&
         run.freshContext === true &&
@@ -696,35 +744,6 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
-      const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
-        function* (failed: {
-          readonly signal: string;
-          readonly title: string;
-          readonly error: Error;
-          readonly message?: string;
-        }) {
-          yield* settleRunBeforeStart({
-            run,
-            rootNode,
-            attempt,
-            turnItems: projection.turnItems,
-            signal: failed.signal,
-            status: "failed",
-            now: yield* DateTime.now,
-            providerInstanceId: run.providerInstanceId,
-            itemProviderThreadId: providerThread.id,
-            item: {
-              type: "error",
-              title: failed.title,
-              failure: makeProviderFailure({
-                cause: failed.error,
-                message: failed.message ?? startFailureMessage(failed.error),
-                class: "provider_error",
-              }),
-            },
-          });
-        },
-      );
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -1061,7 +1080,36 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const session = sessionResult.success;
+      const adapter = sessionResult.success;
+      // Re-read after session setup and handoffs, including retries, native resumes and compaction.
+      const guard = verifyRoute?.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: adapter.driver,
+              threadId: input.threadId,
+              providerThreadId: providerThread.id,
+              runId,
+              refusedBeforePrompt: true,
+              cause,
+            }),
+        ),
+      );
+      const session: typeof adapter = !guard
+        ? adapter
+        : {
+            ...adapter,
+            startTurn: (turn) => Effect.andThen(guard, () => adapter.startTurn(turn)),
+            ...(adapter.resumeTurn
+              ? { resumeTurn: (turn) => Effect.andThen(guard, () => adapter.resumeTurn!(turn)) }
+              : {}),
+            ...(adapter.compactThread
+              ? {
+                  compactThread: (turn) =>
+                    Effect.andThen(guard, () => adapter.compactThread!(turn)),
+                }
+              : {}),
+          };
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (
         load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterV2Error>,

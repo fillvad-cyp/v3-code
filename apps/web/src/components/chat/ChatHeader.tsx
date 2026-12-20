@@ -1,3 +1,5 @@
+import { limitControlTooltip } from "./limitControlMessages";
+import { useServerConfigs } from "../../state/entities";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -11,7 +13,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, FlameIcon, PinIcon, PinOffIcon } from "lucide-react";
 import {
   memo,
@@ -95,6 +97,8 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const m = useMessages();
+  const limitControl = useServerConfigs().get(activeThreadEnvironmentId)?.principalLimitControl;
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
@@ -284,6 +288,21 @@ export const ChatHeader = memo(function ChatHeader({
       )}
       onContextMenu={handleHeaderContextMenu}
     >
+      {limitControl && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                className="shrink-0 rounded-md border px-2 py-1 text-xs font-medium text-muted-foreground"
+              />
+            }
+          >
+            {gt("Limit control", { $context: "Owner-enforced model and delegation limits" })}
+          </TooltipTrigger>
+          <TooltipPopup>{limitControlTooltip(limitControl, m)}</TooltipPopup>
+        </Tooltip>
+      )}
       <WorkspaceBreadcrumb
         ariaLabel={gt("Thread breadcrumb")}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"

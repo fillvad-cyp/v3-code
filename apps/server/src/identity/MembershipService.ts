@@ -5,6 +5,7 @@ import {
   type OwnerTransferResult,
   type Principal,
   type PrincipalCeilingTemplate,
+  type PrincipalLimitControl,
   PrincipalId,
   ProjectId,
   type ProjectMembership,
@@ -231,6 +232,7 @@ interface ReactivatePrincipalResult {
 }
 
 interface UpdateMemberInput {
+  readonly limitControl?: PrincipalLimitControl | null;
   readonly actor: ProjectAccess.AccessActor;
   readonly principalId: PrincipalId;
   readonly projectId?: ProjectId;
@@ -1373,7 +1375,12 @@ const make = Effect.gen(function* () {
   const updateMember = Effect.fn("MembershipService.updateMember")(function* (
     input: UpdateMemberInput,
   ) {
-    if (input.ceiling === undefined && input.role === undefined && input.state === undefined) {
+    if (
+      input.limitControl === undefined &&
+      input.ceiling === undefined &&
+      input.role === undefined &&
+      input.state === undefined
+    ) {
       return yield* new MembershipInvalidInputError({ reason: "empty_update" });
     }
     if (input.role !== undefined && input.projectId === undefined) {
@@ -1385,6 +1392,40 @@ const make = Effect.gen(function* () {
     const result = yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          if (input.limitControl !== undefined) {
+            if (!input.actor.isOwner) {
+              return yield* new MembershipForbiddenError({ reason: "owner_required" });
+            }
+            const target = yield* principals.get(input.principalId);
+            if (Option.isNone(target) || target.value.status === "removed") {
+              return yield* new MembershipNotFoundError({
+                resource: "principal",
+                principalId: input.principalId,
+              });
+            }
+            if (target.value.kind === "owner") {
+              return yield* new MembershipForbiddenError({ reason: "owner_protected" });
+            }
+            yield* memberLimits.setControl(input.principalId, input.limitControl);
+            yield* principals.update({
+              id: input.principalId,
+              updatedAt: nowIso,
+              bumpAccessRevision: true,
+            });
+            yield* auditEvents.append({
+              at: nowIso,
+              actorPrincipalId: actorPrincipalId(input.actor),
+              actorSessionId: actorSessionId(input.actor, input.audit),
+              action: "member.limit_control.changed",
+              resourceType: "principal",
+              resourceId: input.principalId,
+              projectId: null,
+              ip: input.audit?.ip ?? null,
+              userAgent: input.audit?.userAgent ?? null,
+              outcome: "allow",
+              metadata: { enabled: input.limitControl !== null },
+            });
+          }
           if (input.ceiling !== undefined) {
             yield* setCeilingTx(
               {

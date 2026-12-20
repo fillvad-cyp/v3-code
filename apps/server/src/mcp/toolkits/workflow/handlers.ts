@@ -1,7 +1,10 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import { LimitControl } from "../../../identity/LimitControl.ts";
+import { callerPrincipal, McpInvocationContext } from "../../McpInvocationContext.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { WORKFLOW_READ_ACTIONS, WorkflowToolkit } from "./tools.ts";
@@ -43,6 +46,25 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
     ),
     McpToolAccess.writesOwnerWork("start or change workflow runs, or read hook paths", (input) =>
       Effect.gen(function* () {
+        const control = Option.getOrUndefined(yield* Effect.serviceOption(LimitControl));
+        if (control) {
+          const scope = yield* McpInvocationContext;
+          const principal = yield* callerPrincipal(scope, control);
+          if (principal && (yield* control.resolve(principal))) {
+            return yield* control
+              .deny(
+                principal,
+                scope.thread?.threadId,
+                "You cannot change owner workflows or read hook paths.",
+              )
+              .pipe(
+                Effect.mapError(
+                  ({ message }) =>
+                    new OrchestratorMcpFailure({ code: "capability_denied", message }),
+                ),
+              );
+          }
+        }
         const workflows = yield* Workflows.Workflows;
         // A hook's path holds its secret, and posting to it starts a run.
         if (input.action === "hooks") {

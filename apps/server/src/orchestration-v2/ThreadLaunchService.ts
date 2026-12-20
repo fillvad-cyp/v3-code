@@ -1,3 +1,4 @@
+import { DispatchPrincipal } from "../identity/LimitControl.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -1667,6 +1668,10 @@ const make = Effect.gen(function* () {
         };
       });
     },
+    (effect, request) =>
+      request.actorPrincipalId === undefined
+        ? effect
+        : Effect.provideService(effect, DispatchPrincipal, request.actorPrincipalId),
     // The message commits a preparing run that only this call schedules, so a
     // caller that goes away must not stop the launch between the two.
     Effect.uninterruptible,

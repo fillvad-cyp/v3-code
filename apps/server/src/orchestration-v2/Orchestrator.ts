@@ -1,3 +1,5 @@
+import { DispatchPrincipal, LimitControl } from "../identity/LimitControl.ts";
+import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -1658,6 +1660,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
+  const control = Option.getOrUndefined(yield* Effect.serviceOption(LimitControl));
   const projectionStore = yield* ProjectionStoreV2;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
@@ -2596,7 +2599,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      const storedSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      const modelSelection = control
+        ? yield* control.select(threadId, storedSelection, "stored")
+        : storedSelection;
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
@@ -6726,6 +6732,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
     if (steeringPolicy === "active_steering") {
+      // Some providers defer selection changes until the next turn.
+      if (control) {
+        yield* control
+          .select(input.command.threadId, targetRun.modelSelection, "execution")
+          .pipe(mapDispatchError(input.command));
+      }
       yield* refuseAboveDispatchModeLimit(
         input.command,
         input.command.threadId,
@@ -7617,6 +7629,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    if (control && command.modelSelection === undefined) {
+      modelSelection = yield* control
+        .select(command.threadId, modelSelection, "stored")
+        .pipe(mapDispatchError(command));
+    }
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -12142,7 +12159,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     // A scheduled delivery steers on the thread's current pick, so /goal must suit that provider.
-    const modelSelection = queuedRunModelSelection(projection, queuedRun);
+    const storedSelection = queuedRunModelSelection(projection, queuedRun);
+    const modelSelection = control
+      ? yield* control
+          .select(command.threadId, storedSelection, "stored")
+          .pipe(mapDispatchError(command))
+      : storedSelection;
     const parsedGoalCommand = parseGoalCommand(queuedMessage);
     const goalCommand =
       parsedGoalCommand === null ||
@@ -16510,11 +16532,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
+  const mayStartChild = (command: OrchestrationV2ServerCommand) =>
+    command.type === "prepared-run.retry" ||
+    command.type === "message.dispatch" ||
+    command.type === "runtime-request.respond" ||
+    (command.type === "thread.metadata.update" && command.continuation !== undefined);
+
   /** `sideChatIds` are the live side chats a delete, archive, or unarchive cascades to, read under their locks. */
   const dispatchWithReceiptEffect = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
+    childParent?: ThreadId,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -16532,6 +16561,72 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+
+    // These receipts can start a queued run again. Bind before replay as well as on first use.
+    const startsQueue = command.type === "queue.resume" || command.type === "queued-run.start";
+    if (
+      Option.isSome(existingReceipt) &&
+      (!startsQueue ||
+        existingReceipt.value.threadId !== commandThreadId(command) ||
+        existingReceipt.value.status === "rejected")
+    ) {
+      return yield* replayCommandReceipt(command, existingReceipt.value);
+    }
+
+    if (
+      control &&
+      (command.type === "delegated_task.request" ||
+        "modelSelection" in command ||
+        mayStartChild(command) ||
+        command.type === "thread.fork" ||
+        command.type === "thread.merge_back" ||
+        command.type === "thread.runtime-mode.set" ||
+        startsQueue ||
+        command.type === "queued-run.edit" ||
+        command.type === "queued-message.promote-to-steer")
+    ) {
+      const threadId = commandThreadId(command);
+      const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
+      const caller =
+        (yield* DispatchPrincipal) ?? scope?.thread?.principalId ?? scope?.client?.principalId;
+      const parent =
+        command.type === "thread.create"
+          ? scope?.thread?.threadId
+          : command.type === "thread.fork"
+            ? command.sourceThreadId
+            : undefined;
+      const principal =
+        caller ??
+        (yield* control.principalFor(parent ?? threadId)) ??
+        (childParent && (yield* control.principalFor(childParent)));
+      if (principal) {
+        const rejected = (cause: unknown) =>
+          new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause,
+          });
+        if ("modelSelection" in command && command.modelSelection) {
+          const selected = yield* control
+            .select(threadId, command.modelSelection, "explicit", principal)
+            .pipe(Effect.mapError(rejected));
+          if (selected !== command.modelSelection)
+            command = { ...command, modelSelection: selected };
+        }
+        const delegationParent = parent ?? childParent;
+        if (delegationParent) {
+          yield* control
+            .delegate(principal, delegationParent, threadId)
+            .pipe(Effect.mapError(rejected));
+        } else {
+          yield* control.bind(threadId, principal).pipe(Effect.mapError(rejected));
+        }
+        if (command.type === "delegated_task.request") {
+          const child = idAllocator.derive.delegatedTaskThread({ commandId: command.commandId });
+          yield* control.delegate(principal, threadId, child).pipe(Effect.mapError(rejected));
+        }
+      }
+    }
 
     if (Option.isSome(existingReceipt)) {
       return yield* replayCommandReceipt(command, existingReceipt.value);
@@ -16812,9 +16907,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* awaitLatestRunCapture(command.sourceThreadId);
     }
+    // Read lineage under the thread lock. Only child admission needs to serialize
+    // the count and commit across different threads.
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      dispatchWithReceiptEffect(command),
+      Effect.gen(function* () {
+        const childParent =
+          control && mayStartChild(command)
+            ? yield* control.parentFor(commandThreadId(command))
+            : undefined;
+        const commit = dispatchWithReceiptEffect(command, [], undefined, childParent);
+        return yield* control &&
+        (command.type === "delegated_task.request" ||
+          command.type === "thread.create" ||
+          command.type === "thread.fork" ||
+          childParent !== undefined)
+          ? control.admission.withPermits(1)(commit)
+          : commit;
+      }),
     );
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a

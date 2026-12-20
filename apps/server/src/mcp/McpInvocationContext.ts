@@ -25,6 +25,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 
+import type { LimitControl } from "../identity/LimitControl.ts";
+
 const ALL_MCP_CAPABILITIES = [
   "preview",
   "orchestration",
@@ -37,6 +39,7 @@ const ALL_MCP_CAPABILITIES = [
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
 export interface McpThreadCaller {
+  readonly principalId?: PrincipalId;
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
@@ -183,6 +186,17 @@ export interface McpInvocationScope {
   /** False when the calling thread's project is on no forge T3 reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
 }
+
+export const callerPrincipal = Effect.fn("McpInvocationContext.callerPrincipal")(function* (
+  scope: McpInvocationScope,
+  control: LimitControl["Service"] | undefined,
+) {
+  return (
+    scope.thread?.principalId ??
+    scope.client?.principalId ??
+    (scope.thread && control ? yield* control.principalFor(scope.thread.threadId) : undefined)
+  );
+});
 
 /**
  * T3 Code renders `t3-thread://` links as thread chips. Other MCP clients cannot open them, so

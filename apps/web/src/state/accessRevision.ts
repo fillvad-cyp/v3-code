@@ -1,10 +1,32 @@
-import { type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import type { Atom } from "effect/reactivity";
 import { useEffect } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { authEnvironment } from "./auth";
 import { useEnvironmentQuery } from "./query";
 import { environmentSession, useEnvironmentSessionState } from "./session";
+
+export function subscribeToLimitChanges(
+  environmentId: EnvironmentId,
+  configAtom: Atom.Atom<Pick<ServerConfig, "principalLimitControl"> | null>,
+): () => void {
+  // Retain a value snapshot even if a later config push reuses the profile object.
+  let previous: string | undefined;
+  return appAtomRegistry.subscribe(
+    configAtom,
+    (config) => {
+      if (config === null) return;
+      const snapshot = JSON.stringify(config.principalLimitControl ?? null);
+      const changed = previous !== undefined && previous !== snapshot;
+      previous = snapshot;
+      if (changed) {
+        appAtomRegistry.refresh(environmentSession.sessionStateAtom(environmentId));
+      }
+    },
+    { immediate: true },
+  );
+}
 
 export interface AccessRevisionAdvanceResult {
   readonly nextRevision: number | null;

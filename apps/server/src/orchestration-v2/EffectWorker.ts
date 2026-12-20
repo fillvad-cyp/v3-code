@@ -30,9 +30,11 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { LimitControlDenied } from "../identity/LimitControl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
+const isLimitControlDenied = Schema.is(LimitControlDenied);
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
 export class OrchestrationEffectExecutionError extends Schema.TaggedError<OrchestrationEffectExecutionError>()(
@@ -960,21 +962,33 @@ export const layerWithOptions = (
             }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
           }
 
-          const error = Cause.pretty(exit.cause);
-          const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
+          const failure = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+          const steerDenial =
+            effect.request.type === "provider-turn.steer" &&
+            isOrchestrationEffectExecutionError(failure) &&
+            isProviderTurnControlError(failure.cause) &&
+            isLimitControlDenied(failure.cause.cause)
+              ? failure.cause.cause
+              : undefined;
+          const error = steerDenial?.message ?? Cause.pretty(exit.cause);
+          const alreadyStopped = isNonRetryableProviderTurnControlFailure(
+            effect.request.type,
+            error,
+          );
           yield* Effect.logWarning("Orchestration effect execution failed", {
             effectId: effect.id,
             effectType: effect.request.type,
             attemptCount: effect.attemptCount,
-            nonRetryable,
+            nonRetryable: alreadyStopped || steerDenial !== undefined,
             error,
           });
-          const updated = nonRetryable
+          const updated = alreadyStopped
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request.type) || cannotSettleRun(exit.cause))
+            : steerDenial !== undefined ||
+                (effect.attemptCount >= maxAttempts &&
+                  (!ownsStartingRun(effect.request.type) || cannotSettleRun(exit.cause)))
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))

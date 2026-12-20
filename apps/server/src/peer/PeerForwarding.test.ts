@@ -1,3 +1,5 @@
+import * as Limits from "../identity/LimitControl.testkit.ts";
+import { LimitControl } from "../identity/LimitControl.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -837,4 +839,25 @@ it.effect("retries a newest-page read without its cursor when the peer refuses t
     expect(page).toBe("forward page");
     expect(sent).toEqual([newest, params]);
   }),
+);
+
+it.effect("Limit Control stops routed MCP sends before the linked environment", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const b = yield* serveBox(seen, yield* Ref.make(""));
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      const policy = yield* LimitControl;
+      yield* Limits.restrict({ instanceId: ProviderInstanceId.make("codex"), model: "test" });
+      yield* policy.bind(ThreadId.make("thread:laptop-full"), Limits.employee);
+      const result = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Carry on there.",
+      });
+      expect(failureOf(result).message).toContain("Limit control");
+      expect((yield* Ref.get(seen)).sends).toEqual([]);
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, Limits.layer))),
 );

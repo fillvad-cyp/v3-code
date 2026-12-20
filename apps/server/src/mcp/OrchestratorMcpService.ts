@@ -1,3 +1,4 @@
+import { DispatchPrincipal, LimitControl, filterProviders } from "../identity/LimitControl.ts";
 import {
   CommandId,
   type RunId,
@@ -123,8 +124,10 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  callerPrincipal,
   clientAllowedProjectIds,
   clientModeCeiling,
+  McpInvocationContext,
   type McpInvocationScope,
   type McpThreadInvocationScope,
   requireThreadScope,
@@ -1343,6 +1346,7 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const control = Option.getOrUndefined(yield* Effect.serviceOption(LimitControl));
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -1454,6 +1458,20 @@ const make = Effect.gen(function* () {
     yield* requireCapability(scope);
     const threadScope = yield* requireThreadScope(scope, operation);
     const parent = yield* loadCallerRecords(threadScope.thread.threadId, ["runs"]);
+    if (control && (operation === "create_threads" || operation === "delegate_task")) {
+      const modelSelection = yield* control
+        .select(
+          parent.thread.id,
+          parent.thread.modelSelection,
+          "stored",
+          threadScope.thread.principalId,
+        )
+        .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+      return {
+        scope: threadScope,
+        parent: { ...parent, thread: { ...parent.thread, modelSelection } },
+      } as const;
+    }
     return { scope: threadScope, parent } as const;
   });
 
@@ -2509,13 +2527,12 @@ const make = Effect.gen(function* () {
         const replayed = tasks.find((candidate) => candidate.id === replayedId);
         if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
       }
-      const { task } = yield* scheduledTasks
-        .upsert(upsertInput)
-        .pipe(
-          Effect.mapError((error) =>
-            failure("orchestration_error", `Could not schedule task: ${error.message}`),
-          ),
-        );
+      const { task } = yield* scheduledTasks.upsert(upsertInput).pipe(
+        Effect.provideService(DispatchPrincipal, yield* callerPrincipal(scope, control)),
+        Effect.mapError((error) =>
+          failure("orchestration_error", `Could not schedule task: ${error.message}`),
+        ),
+      );
       return yield* summarizeScheduledTask(scope, { parent, limits }, task);
     }),
     listScheduledTasks: Effect.fn("OrchestratorMcpService.listScheduledTasks")(
@@ -2612,13 +2629,12 @@ const make = Effect.gen(function* () {
           createdBy: existing.createdBy,
           creationSource: existing.creationSource,
         };
-        const { task } = yield* scheduledTasks
-          .upsert(upsertInput)
-          .pipe(
-            Effect.mapError((error) =>
-              failure("orchestration_error", `Could not update scheduled task: ${error.message}`),
-            ),
-          );
+        const { task } = yield* scheduledTasks.upsert(upsertInput).pipe(
+          Effect.provideService(DispatchPrincipal, yield* callerPrincipal(scope, control)),
+          Effect.mapError((error) =>
+            failure("orchestration_error", `Could not update scheduled task: ${error.message}`),
+          ),
+        );
         return scheduledTaskSummary(task, false);
       },
     ),
@@ -2627,13 +2643,12 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(scope, input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
-        yield* scheduledTasks
-          .delete({ id: existing.id })
-          .pipe(
-            Effect.mapError((error) =>
-              failure("orchestration_error", `Could not delete scheduled task: ${error.message}`),
-            ),
-          );
+        yield* scheduledTasks.delete({ id: existing.id }).pipe(
+          Effect.provideService(DispatchPrincipal, yield* callerPrincipal(scope, control)),
+          Effect.mapError((error) =>
+            failure("orchestration_error", `Could not delete scheduled task: ${error.message}`),
+          ),
+        );
         return { scheduledTaskId: existing.id, deleted: true };
       },
     ),
@@ -2813,7 +2828,10 @@ const make = Effect.gen(function* () {
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
       const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
-      const machineProviders = yield* loadProviders;
+      const profile = control
+        ? yield* control.resolve(scope.thread?.principalId ?? scope.client?.principalId)
+        : null;
+      const machineProviders = filterProviders(yield* loadProviders, profile);
       const unscanned =
         cwd === undefined
           ? []
@@ -2829,14 +2847,19 @@ const make = Effect.gen(function* () {
         });
       }
       const providers = withWorkspaceModels(
-        unscanned.length > 0 ? yield* loadProviders : machineProviders,
+        unscanned.length > 0 ? filterProviders(yield* loadProviders, profile) : machineProviders,
         cwd,
       );
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
-      const inherited = parent?.thread.modelSelection;
+      const inherited =
+        profile && control && parent
+          ? yield* control
+              .select(parent.thread.id, parent.thread.modelSelection, "stored")
+              .pipe(Effect.mapError((error) => failure("invalid_request", error.message)))
+          : parent?.thread.modelSelection;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
         parentThreadId: parent?.thread.id ?? null,
@@ -2914,21 +2937,25 @@ const make = Effect.gen(function* () {
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
-      const environmentId =
-        input.target === undefined
-          ? undefined
-          : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-      if (input.target !== undefined && environmentId !== undefined) {
+      if (input.target?.environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
-        // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
-          ...input,
-          target: { ...input.target, environmentId },
-        });
-        return yield* input.mode === "wait"
-          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-          : readTask(scope, taskId, false, true);
+        if (control) {
+          yield* control
+            .enforceDelegateTarget(scope.thread.threadId, input.target, scope.thread.principalId)
+            .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+        }
+        const environmentId = PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
+        if (environmentId !== undefined) {
+          // The task's child runs as an ordinary thread there; this thread keeps the task.
+          const { taskId } = yield* remoteDelegation.delegate(scope, {
+            ...input,
+            target: { ...input.target, environmentId },
+          });
+          return yield* input.mode === "wait"
+            ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+            : readTask(scope, taskId, false, true);
+        }
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       if (
@@ -3036,6 +3063,7 @@ const make = Effect.gen(function* () {
               completionWake: input.mode === "wait" ? "settled_only" : "always",
             })
             .pipe(
+              Effect.provideService(McpInvocationContext, scope),
               Effect.mapError((error) =>
                 error._tag === "ThreadManagementProviderInstanceDisabledError"
                   ? threadManagementFailure(error)
@@ -3398,6 +3426,7 @@ const make = Effect.gen(function* () {
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(
+                  Effect.provideService(McpInvocationContext, scope),
                   Effect.mapError((error) =>
                     failure(
                       "orchestration_error",

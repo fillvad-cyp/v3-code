@@ -1,7 +1,9 @@
+import { DispatchPrincipal, LimitControl } from "../identity/LimitControl.ts";
 import {
   CommandId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type PrincipalId,
   type ProjectId,
   ScheduledTask,
   ScheduledTaskError,
@@ -223,6 +225,7 @@ function resolveThreadMode(
 }
 
 interface ScheduledTaskRow {
+  readonly principal_id: PrincipalId | null;
   readonly task_id: string;
   readonly title: string;
   readonly prompt: string;
@@ -501,6 +504,7 @@ export const layer = Layer.effect(
     const random = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
     const mac = yield* Mac.Mac;
+    const control = Option.getOrUndefined(yield* Effect.serviceOption(LimitControl));
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const serviceScope = yield* Effect.scope;
@@ -551,7 +555,7 @@ export const layer = Layer.effect(
         ? Effect.succeed<ReadonlyArray<ScheduledTaskRow>>([])
         : sql<ScheduledTaskRow>`
       SELECT
-        task_id,
+        principal_id, task_id,
         title,
         prompt,
         enabled,
@@ -587,9 +591,15 @@ export const layer = Layer.effect(
     ) {
       const rows = yield* selectAllRows(projectIds);
       const origin = yield* readWebhookOrigin;
+      const caller = yield* DispatchPrincipal;
+      const restricted = caller && control && (yield* control.resolve(caller));
       return yield* Effect.forEach(
         rows,
-        (row) => decodeRow(row, origin).pipe(Effect.map(withPolicy)),
+        (row) =>
+          decodeRow(
+            restricted && row.principal_id !== caller ? { ...row, webhook_token: null } : row,
+            origin,
+          ).pipe(Effect.map(withPolicy)),
         { concurrency: 1 },
       );
     });
@@ -643,7 +653,7 @@ export const layer = Layer.effect(
     const getRows = (id: ScheduledTaskId) =>
       sql<ScheduledTaskRow>`
       SELECT
-        task_id,
+        principal_id, task_id,
         title,
         prompt,
         enabled,
@@ -670,7 +680,9 @@ export const layer = Layer.effect(
       WHERE task_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
 
-    const findTask = Effect.fn("ScheduledTaskService.findTask")(function* (id: ScheduledTaskId) {
+    const findOwnedTask = Effect.fn("ScheduledTaskService.findOwnedTask")(function* (
+      id: ScheduledTaskId,
+    ) {
       const rows = yield* getRows(id).pipe(
         Effect.mapError((cause) =>
           taskError("Could not load schedule task.", { taskId: id, cause }),
@@ -678,7 +690,27 @@ export const layer = Layer.effect(
       );
       const row = rows[0];
       if (row === undefined) return null;
-      return withPolicy(yield* decodeRow(row, yield* readWebhookOrigin));
+      return {
+        task: withPolicy(yield* decodeRow(row, yield* readWebhookOrigin)),
+        principalId: row.principal_id,
+      };
+    });
+
+    const findTask = (id: ScheduledTaskId) =>
+      findOwnedTask(id).pipe(Effect.map((entry) => entry?.task ?? null));
+
+    // Legacy tasks stay unassigned. A restricted caller cannot run or rewrite a
+    // different principal's task, including via a replayed creation key.
+    const checkOwner = Effect.fn("ScheduledTaskService.checkOwner")(function* (
+      id: ScheduledTaskId,
+      owner: PrincipalId | null,
+    ) {
+      const caller = yield* DispatchPrincipal;
+      if (caller && caller !== owner && control && (yield* control.resolve(caller))) {
+        return yield* control
+          .deny(caller, undefined, "This scheduled task is not assigned to you.")
+          .pipe(Effect.mapError(({ message }) => taskError(message, { taskId: id })));
+      }
     });
 
     const findWebhookCredentials = (id: ScheduledTaskId) =>
@@ -699,17 +731,19 @@ export const layer = Layer.effect(
     );
 
     const loadTask = Effect.fn("ScheduledTaskService.loadTask")(function* (id: ScheduledTaskId) {
-      const task = yield* findTask(id);
-      if (task === null) {
+      const entry = yield* findOwnedTask(id);
+      if (entry === null) {
         return yield* taskError("Schedule task not found.", { taskId: id });
       }
-      return task;
+      if (entry.task.schedule.type === "webhook") yield* checkOwner(id, entry.principalId);
+      return entry;
     });
 
     // Run transitions own run-state columns; settings saves must not overwrite them.
     // Check existence in the write so edits cannot undo concurrent deletion.
     const saveTask = (
       task: ScheduledTask,
+      principalId: PrincipalId | null,
       requireExisting: boolean,
       /** The schedule this save read, when it left the schedule unchanged. */
       keptSchedule: ScheduledTask["schedule"] | null,
@@ -723,7 +757,7 @@ export const layer = Layer.effect(
     ) =>
       sql<{ task_id: string }>`
         INSERT INTO scheduled_tasks (
-          task_id,
+          principal_id, task_id,
           title,
           prompt,
           enabled,
@@ -748,7 +782,7 @@ export const layer = Layer.effect(
           webhook_secret
         )
         SELECT
-          ${task.id},
+          ${principalId}, ${task.id},
           ${task.title},
           ${task.prompt},
           ${task.enabled ? 1 : 0},
@@ -816,6 +850,7 @@ export const layer = Layer.effect(
             WHEN ${webhook.secretChanged ? 1 : 0} = 1 THEN excluded.webhook_secret
             ELSE scheduled_tasks.webhook_secret
           END
+        WHERE scheduled_tasks.principal_id IS excluded.principal_id
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -831,14 +866,26 @@ export const layer = Layer.effect(
     const deleteRow = (id: ScheduledTaskId) =>
       sql
         .withTransaction(
-          sql`DELETE FROM scheduled_task_webhook_deliveries WHERE task_id = ${id}`.pipe(
-            Effect.andThen(sql`DELETE FROM scheduled_tasks WHERE task_id = ${id}`),
-          ),
+          Effect.gen(function* () {
+            if (control && (yield* DispatchPrincipal)) {
+              const [row] = yield* sql<{ principal_id: PrincipalId | null }>`
+                SELECT principal_id FROM scheduled_tasks
+                WHERE task_id = ${id} AND webhook_token IS NOT NULL`;
+              if (row) {
+                // Commit the denial audit even though the deletion is refused.
+                const allowed = yield* Effect.result(checkOwner(id, row.principal_id));
+                if (Result.isFailure(allowed)) return allowed.failure;
+              }
+            }
+            yield* sql`DELETE FROM scheduled_task_webhook_deliveries WHERE task_id = ${id}`;
+            yield* sql`DELETE FROM scheduled_tasks WHERE task_id = ${id}`;
+          }),
         )
         .pipe(
           Effect.mapError((cause) =>
             taskError("Could not delete schedule task.", { taskId: id, cause }),
           ),
+          Effect.flatMap((denial) => (denial ? Effect.fail(denial) : Effect.void)),
         );
 
     const markRunning = (id: ScheduledTaskId, startedAtIso: string, webhookDeliveryId?: string) =>
@@ -1049,7 +1096,10 @@ export const layer = Layer.effect(
       const startedAtIso = iso(startedAt);
       const run = Effect.gen(function* () {
         // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
-        const active = yield* findTask(task.id);
+        const entry = yield* findOwnedTask(task.id);
+        const active = entry?.task ?? null;
+        const principalId = entry?.principalId ?? undefined;
+        if (trigger === "manual" && entry) yield* checkOwner(task.id, entry.principalId);
         if (active === null) {
           if (webhook !== undefined) {
             return yield* new WebhookDeliverySkipped({
@@ -1191,12 +1241,22 @@ export const layer = Layer.effect(
         const result =
           active.threadId === null
             ? yield* Effect.exit(
-                threadLaunch
-                  .launch({
+                Effect.gen(function* () {
+                  const modelSelection =
+                    control && principalId
+                      ? yield* control.select(
+                          undefined,
+                          active.modelSelection,
+                          "stored",
+                          principalId,
+                        )
+                      : active.modelSelection;
+                  return yield* threadLaunch.launch({
+                    ...(principalId === undefined ? {} : { actorPrincipalId: principalId }),
                     commandId,
                     projectId: active.projectId,
                     title: active.title,
-                    modelSelection: active.modelSelection,
+                    modelSelection,
                     runtimeMode: active.runtimeMode,
                     interactionMode: active.interactionMode,
                     workspaceStrategy: active.workspaceStrategy,
@@ -1208,18 +1268,19 @@ export const layer = Layer.effect(
                     },
                     createdBy: active.createdBy,
                     creationSource: active.creationSource,
-                  })
-                  .pipe(
-                    Effect.map((launched) => launched.threadId),
-                    Effect.tap((threadId) =>
-                      threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
-                    ),
+                  });
+                }).pipe(
+                  Effect.map((launched) => launched.threadId),
+                  Effect.tap((threadId) =>
+                    threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
                   ),
+                ),
               )
             : yield* Effect.exit(
                 // The stored selection only seeds fresh threads. A bound run
                 // follows the thread's current provider, so it passes none.
                 sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
+                  Effect.provideService(DispatchPrincipal, principalId),
                   Effect.as(ThreadId.make(active.threadId)),
                 ),
               );
@@ -1564,7 +1625,16 @@ export const layer = Layer.effect(
       // Look up by the *resolved* id so idempotent creates (commandId replays)
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
-      const existingTask = yield* findTask(id);
+      const entry = yield* findOwnedTask(id);
+      const existingTask = entry?.task ?? null;
+      const principalId = entry ? entry.principalId : ((yield* DispatchPrincipal) ?? null);
+      if (entry) yield* checkOwner(id, principalId);
+      const modelSelection =
+        control && principalId
+          ? yield* control
+              .select(undefined, input.modelSelection, "explicit", principalId)
+              .pipe(Effect.mapError(({ message }) => taskError(message, { taskId: id })))
+          : input.modelSelection;
       const threadMode = resolveThreadMode(input, existingTask);
       const keptThreadId =
         input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
@@ -1680,7 +1750,7 @@ export const layer = Layer.effect(
         threadId,
         threadMode,
         workspaceStrategy,
-        modelSelection: input.modelSelection,
+        modelSelection,
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         createdBy: existingTask?.createdBy ?? input.createdBy ?? "user",
@@ -1697,19 +1767,29 @@ export const layer = Layer.effect(
       };
       yield* saveTask(
         task,
+        principalId,
         input.requireExisting === true,
         scheduleUnchanged ? existingTask.schedule : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
       );
       yield* notifyChanged;
-      return { task: (yield* findTask(id)) ?? task };
+      const saved = yield* findOwnedTask(id);
+      if (saved?.task.schedule.type === "webhook" && saved.principalId !== principalId) {
+        yield* checkOwner(id, saved.principalId);
+      }
+      return { task: saved?.task ?? task };
     });
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
     )(function* (input) {
-      const existing = yield* loadTask(input.id);
+      const entry = yield* findOwnedTask(input.id);
+      if (!entry) return yield* taskError("Schedule task not found.", { taskId: input.id });
+      if (input.enabled || entry.task.schedule.type === "webhook") {
+        yield* checkOwner(input.id, entry.principalId);
+      }
+      const existing = entry.task;
       if (existing.enabled === input.enabled) return { task: existing };
       if (
         input.enabled &&
@@ -1739,7 +1819,7 @@ export const layer = Layer.effect(
           SET enabled = ${input.enabled ? 1 : 0},
               next_run_at = ${next},
               updated_at = ${iso(now)}
-          WHERE task_id = ${input.id}
+          WHERE task_id = ${input.id} AND principal_id IS ${entry.principalId}
           RETURNING task_id
         `.pipe(
         Effect.mapError((cause) =>
@@ -1841,7 +1921,7 @@ export const layer = Layer.effect(
     const runNow: ScheduledTaskService["Service"]["runNow"] = Effect.fn(
       "ScheduledTaskService.runNow",
     )(function* (input: ScheduledTaskRunNowInput) {
-      const task = yield* loadTask(input.id);
+      const { task } = yield* loadTask(input.id);
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,
@@ -1859,7 +1939,7 @@ export const layer = Layer.effect(
     const rotateWebhookToken: ScheduledTaskService["Service"]["rotateWebhookToken"] = Effect.fn(
       "ScheduledTaskService.rotateWebhookToken",
     )(function* (input) {
-      const task = yield* loadTask(input.id);
+      const { task, principalId } = yield* loadTask(input.id);
       if (task.schedule.type !== "webhook") {
         return yield* taskError("Only webhook tasks have a URL token.", { taskId: input.id });
       }
@@ -1870,7 +1950,7 @@ export const layer = Layer.effect(
       const updated = yield* sql<{ task_id: string }>`
           UPDATE scheduled_tasks
           SET webhook_token = ${token}, updated_at = ${iso(now)}
-          WHERE task_id = ${input.id} AND created_at = ${task.createdAt}
+          WHERE task_id = ${input.id} AND created_at = ${task.createdAt} AND principal_id IS ${principalId}
           RETURNING task_id
         `.pipe(
         Effect.mapError((cause) =>
@@ -1881,7 +1961,7 @@ export const layer = Layer.effect(
         return yield* taskError("Schedule task was deleted or replaced.", { taskId: input.id });
       }
       yield* notifyChanged;
-      return { task: yield* loadTask(input.id) };
+      return { task: (yield* loadTask(input.id)).task };
     });
 
     const deliveryHeaders = (row: WebhookDeliveryRow): Readonly<Record<string, string>> =>
@@ -2291,6 +2371,7 @@ export const layer = Layer.effect(
       yield* Effect.annotateCurrentSpan({ "scheduled_task.id": task.id });
       const schedule = task.schedule;
       if (schedule.type !== "webhook") return yield* notFound;
+      yield* checkOwner(task.id, row.principal_id);
       const projectState = yield* webhookProjectState(task.projectId, task.id);
       if (projectState === "missing") return yield* notFound;
       if (projectState === "archived") {

@@ -1,3 +1,5 @@
+import { LimitControl } from "../identity/LimitControl.ts";
+import * as Option from "effect/Option";
 import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -90,6 +92,7 @@ const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
 const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   options: McpSessionRegistryOptions = {},
 ) {
+  const control = Option.getOrUndefined(yield* Effect.serviceOption(LimitControl));
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -169,7 +172,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       if (rawToken.length === 0) return undefined;
       const tokenHash = yield* hashToken(rawToken);
       const alive = yield* currentAliveMark;
-      return yield* SynchronizedRef.modify(state, ({ records }) => {
+      const scope = yield* SynchronizedRef.modify(state, ({ records }) => {
         const record = records.get(tokenHash);
         if (!record || record.expired) return [undefined, { records }] as const;
         if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
@@ -181,6 +184,9 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         next.set(tokenHash, { ...record, lastAlive: alive });
         return [record.scope, { records: next }] as const;
       });
+      if (!scope || !control) return scope;
+      const principalId = yield* control.principalFor(scope.thread.threadId);
+      return principalId ? { ...scope, thread: { ...scope.thread, principalId } } : scope;
     },
   );
 

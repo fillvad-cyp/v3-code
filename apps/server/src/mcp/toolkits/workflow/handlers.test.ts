@@ -1,10 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, PrincipalId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { LimitControl } from "../../../identity/LimitControl.ts";
+import * as Limits from "../../../identity/LimitControl.testkit.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -199,4 +202,60 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
     ).toMatchObject({ code: "capability_denied" });
     expect(started).toEqual(["release"]);
   }),
+);
+
+it.effect(
+  "limited clients and threads can read workflows but cannot drive owner work or see hooks",
+  () =>
+    Effect.gen(function* () {
+      const control = yield* LimitControl;
+      const thread = {
+        threadId: ThreadId.make("bound"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerSessionId: "test",
+      };
+      yield* Limits.restrict({ instanceId: thread.providerInstanceId, model: "test" });
+      yield* control.bind(thread.threadId, Limits.employee);
+      const unrestricted = { ...fullAccess, principalId: PrincipalId.make("owner") };
+      const hooks = yield* call({ action: "hooks" }).pipe(
+        Effect.provide(handlersWith({ hooks: Effect.succeed([]) }, { client: unrestricted })),
+      );
+      expect(hooks).toEqual({ hooks: [] });
+      const scopes = [
+        { client: { ...fullAccess, principalId: Limits.employee } },
+        { client: undefined, thread },
+        {
+          client: undefined,
+          thread: {
+            ...thread,
+            threadId: ThreadId.make("explicit"),
+            principalId: Limits.employee,
+          },
+        },
+      ];
+      for (const scope of scopes) {
+        const results = yield* Effect.forEach(
+          [...changes, { action: "hooks" }, { action: "list" }],
+          call,
+        ).pipe(Effect.provide(handlersWith({ list: () => Effect.succeed([]) }, scope)));
+        for (const result of results.slice(0, -1)) {
+          expect(result).toMatchObject({
+            code: "capability_denied",
+            message: expect.stringContaining("Limit control"),
+          });
+        }
+        expect(results.at(-1)).toEqual({ runs: [] });
+      }
+      const sql = yield* SqlClient.SqlClient;
+      const records = yield* sql<{ resource_id: string }>`
+        SELECT resource_id FROM audit_events WHERE actor_principal_id = ${Limits.employee}
+          AND action = 'limit_control.denied' AND outcome = 'deny'`;
+      expect(records.map((row) => row.resource_id).sort()).toEqual(
+        scopes
+          .flatMap((scope) =>
+            Array(changes.length + 1).fill(scope.thread?.threadId ?? Limits.employee),
+          )
+          .sort(),
+      );
+    }).pipe(Effect.provide(Limits.layer)),
 );

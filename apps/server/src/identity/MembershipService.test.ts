@@ -5,11 +5,19 @@ import {
   ApiTokenId,
   AuthAdministrativeClientScopes,
   AuthSessionId,
+  EnvironmentId,
   PrincipalId,
   ProjectId,
+  PrincipalLimitControl,
+  ProviderInstanceId,
+  ProviderDriverKind,
+  type ServerProvider,
+  ThreadId,
   ceilingScopes,
   roleScopes,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import * as LimitControl from "./LimitControl.ts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -71,6 +79,7 @@ const makeTestLayer = () => {
   );
   return Layer.mergeAll(
     membershipService,
+    LimitControl.layer.pipe(Layer.provide(repos)),
     invitationService,
     access,
     repos,
@@ -815,3 +824,260 @@ it.effect(
       assert.strictEqual(events[0]!.outcome, "allow");
     }).pipe(Effect.provide(makeTestLayer())),
 );
+
+const route = { instanceId: ProviderInstanceId.make("subscription"), model: "allowed" };
+const profile = {
+  subscriptionRoutes: [route],
+  uncensoredRoutes: [],
+  defaultRoute: route,
+  maxReasoning: "medium",
+  maxActiveDelegatedTasks: 1,
+  maxDelegationDepth: 1,
+} satisfies PrincipalLimitControl;
+const isPrincipalLimitControl = Schema.is(PrincipalLimitControl);
+
+it("limit control requires exact routes, a listed default and a bounded reasoning level", () => {
+  const valid = Schema.is(PrincipalLimitControl);
+  assert.isTrue(valid(profile));
+  for (const reasoningOptionId of ["   ", "a".repeat(129)]) {
+    const invalid = { ...route, reasoningOptionId };
+    assert.isFalse(valid({ ...profile, subscriptionRoutes: [invalid], defaultRoute: invalid }));
+  }
+  assert.isFalse(valid({ ...profile, maxReasoning: "xhigh" }));
+  assert.isFalse(valid({ ...profile, maxDelegationDepth: -1 }));
+  assert.isFalse(valid({ ...profile, defaultRoute: { ...route, model: "other" } }));
+  assert.isFalse(
+    valid({ ...profile, subscriptionRoutes: [{ driver: "codex", model: "allowed" }] }),
+  );
+  assert.isFalse(valid({ ...profile, uncensoredRoutes: [route] }));
+  assert.isFalse(valid({ ...profile, extra: true }));
+});
+
+it.effect("only the owner can apply and remove limit control, including for existing threads", () =>
+  Effect.gen(function* () {
+    const service = yield* MembershipService.MembershipService;
+    const policy = yield* LimitControl.LimitControl;
+    const audit = yield* AuditEvents.AuditEventRepository;
+    const principalId = PrincipalId.make("limited");
+    yield* seedMember({ id: principalId, displayName: "Member" });
+    const actor = yield* resolveActor(OWNER_ID);
+    const member = yield* resolveActor(principalId);
+    const thread = ThreadId.make("before-profile");
+    const wrong = { ...route, instanceId: ProviderInstanceId.make("other") };
+    yield* policy.bind(thread, principalId);
+    assert.strictEqual(yield* policy.select(thread, wrong, "execution"), wrong);
+    for (const limitControl of [profile, null]) {
+      yield* expectFailureTag(
+        service.updateMember({ actor: member, principalId, limitControl }),
+        "MembershipForbiddenError",
+        "owner_required",
+      );
+    }
+    yield* expectFailureTag(
+      service.updateMember({ actor, principalId: OWNER_ID, limitControl: profile }),
+      "MembershipForbiddenError",
+      "owner_protected",
+    );
+    const result = yield* service.updateMember({ actor, principalId, limitControl: profile });
+    assert.strictEqual(result.principal.accessRevision, 1);
+    assert.deepStrictEqual(yield* policy.resolve(principalId), profile);
+    yield* expectFailureTag(policy.select(thread, wrong, "explicit"), "LimitControlDenied");
+    yield* expectFailureTag(
+      policy.select(thread, { ...route, model: "other" }, "execution"),
+      "LimitControlDenied",
+    );
+    const safe = { ...route, options: [{ id: "reasoningEffort", value: "medium" }] };
+    assert.deepStrictEqual(yield* policy.select(thread, wrong, "stored"), safe);
+    assert.deepStrictEqual(
+      yield* policy.select(
+        thread,
+        {
+          ...route,
+          options: [
+            { id: "reasoningEffort", value: "xhigh" },
+            { id: "fast", value: true },
+          ],
+        },
+        "explicit",
+      ),
+      safe,
+    );
+    assert.strictEqual(yield* policy.select(thread, safe, "execution"), safe);
+    const child = ThreadId.make("child");
+    yield* policy.delegate(principalId, thread, child);
+    assert.strictEqual(yield* policy.principalFor(child), principalId);
+    yield* expectFailureTag(
+      policy.delegate(principalId, child, ThreadId.make("grandchild")),
+      "LimitControlDenied",
+    );
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id, thread_id, parent_node_id, provider, child_thread_id, origin, status, updated_at, payload_json)
+      VALUES ('task', ${thread}, 'parent', 'codex', ${child}, 'app_owned', 'running', ${SEED_TIME}, '{}')`;
+    const other = ThreadId.make("other-parent");
+    yield* policy.bind(other, principalId);
+    yield* expectFailureTag(
+      policy.delegate(principalId, other, ThreadId.make("next")),
+      "LimitControlDenied",
+    );
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET status = 'completed' WHERE subagent_id = 'task'`;
+    yield* policy.delegate(principalId, other, ThreadId.make("next"));
+    const removed = yield* service.updateMember({ actor, principalId, limitControl: null });
+    assert.strictEqual(removed.principal.accessRevision, 2);
+    assert.strictEqual(yield* policy.select(child, wrong, "execution"), wrong);
+    assert.lengthOf(yield* audit.list({ action: "member.limit_control.changed" }), 2);
+    assert.lengthOf(yield* audit.list({ action: "limit_control.denied" }), 4);
+    assert.lengthOf(yield* audit.list({ action: "limit_control.clamped" }), 2);
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("limited delegates stay local and inherit the parent's policy", () =>
+  Effect.gen(function* () {
+    const service = yield* MembershipService.MembershipService;
+    const policy = yield* LimitControl.LimitControl;
+    const principalId = PrincipalId.make("local-only");
+    yield* seedMember({ id: principalId, displayName: "Member" });
+    const actor = yield* resolveActor(OWNER_ID);
+    const parent = ThreadId.make("local-parent");
+    const child = ThreadId.make("local-child");
+    const remote = { environmentId: EnvironmentId.make("linked"), projectId: PROJECT_A };
+    yield* policy.bind(parent, principalId);
+    yield* policy.enforceDelegateTarget(parent, remote, principalId);
+    yield* service.updateMember({ actor, principalId, limitControl: profile });
+    for (const caller of [principalId, undefined]) {
+      yield* expectFailureTag(
+        policy.enforceDelegateTarget(parent, remote, caller),
+        "LimitControlDenied",
+      );
+    }
+    yield* policy.enforceDelegateTarget(parent, { projectId: PROJECT_A }, principalId);
+    yield* policy.delegate(principalId, parent, child);
+    assert.deepStrictEqual(yield* policy.select(child, route, "explicit"), {
+      ...route,
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    });
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("preserves provider-specific reasoning options and caps excessive effort", () =>
+  Effect.gen(function* () {
+    const service = yield* MembershipService.MembershipService;
+    const policy = yield* LimitControl.LimitControl;
+    const principalId = PrincipalId.make("provider-options");
+    yield* seedMember({ id: principalId, displayName: "Member" });
+    const actor = yield* resolveActor(OWNER_ID);
+    const thread = ThreadId.make("provider-options");
+    const subscription = { ...route, reasoningOptionId: "thought_level" };
+    const uncensored = {
+      ...route,
+      instanceId: ProviderInstanceId.make("uncensored"),
+      reasoningOptionId: "variant",
+    };
+    const limitControl = {
+      ...profile,
+      subscriptionRoutes: [subscription],
+      uncensoredRoutes: [uncensored],
+      defaultRoute: subscription,
+      maxReasoning: "high",
+    } satisfies PrincipalLimitControl;
+    assert.isTrue(isPrincipalLimitControl(limitControl));
+    yield* service.updateMember({ actor, principalId, limitControl });
+    assert.deepStrictEqual(yield* policy.resolve(principalId), limitControl);
+    yield* policy.bind(thread, principalId);
+    for (const { instanceId, model, reasoningOptionId: id } of [subscription, uncensored]) {
+      const high = { instanceId, model, options: [{ id, value: "high" }] };
+      for (const selection of [
+        { instanceId, model },
+        { instanceId, model, options: [] },
+      ]) {
+        assert.deepStrictEqual(yield* policy.select(thread, selection, "explicit"), high);
+        assert.deepStrictEqual(yield* policy.select(thread, selection, "stored"), high);
+      }
+      assert.strictEqual(yield* policy.select(thread, high, "execution"), high);
+      const excessive = { instanceId, model, options: [{ id, value: "xhigh" }] };
+      assert.deepStrictEqual(yield* policy.select(thread, excessive, "explicit"), high);
+      yield* expectFailureTag(policy.select(thread, excessive, "execution"), "LimitControlDenied");
+    }
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it("filters machine and workspace catalogs and never grants another instance of the same driver", () => {
+  const descriptor = {
+    type: "select",
+    id: "reasoningEffort",
+    label: "Effort",
+    currentValue: "xhigh",
+    options: ["low", "medium", "high", "xhigh"].map((id) => ({ id, label: id })),
+  } as const;
+  const models = ["allowed", "other"].map((slug) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: {
+      optionDescriptors: [
+        descriptor,
+        { ...descriptor, id: "variant" },
+        { ...descriptor, id: "thought_level" },
+      ],
+    },
+  }));
+  const provider: ServerProvider = {
+    instanceId: route.instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: SEED_TIME,
+    models,
+    skills: [],
+    slashCommands: [],
+    workspaceSnapshots: [
+      {
+        cwd: "/repo",
+        checkedAt: SEED_TIME,
+        models,
+        skills: [],
+        slashCommands: [],
+        optionDescriptors: [descriptor],
+      },
+    ],
+  };
+  const providers = [provider, { ...provider, instanceId: ProviderInstanceId.make("paid") }];
+  assert.strictEqual(LimitControl.filterProviders(providers, null), providers);
+  for (const id of ["reasoningEffort", "variant", "thought_level"]) {
+    const specific = { ...route, reasoningOptionId: id };
+    const limits =
+      id === "reasoningEffort"
+        ? profile
+        : {
+            ...profile,
+            subscriptionRoutes: [specific],
+            defaultRoute: specific,
+            maxReasoning: "high" as const,
+          };
+    const filtered = LimitControl.filterProviders(providers, limits);
+    assert.lengthOf(filtered, 1);
+    assert.equal(filtered[0]?.instanceId, route.instanceId);
+    const snapshot = filtered[0]?.workspaceSnapshots?.[0];
+    assert.deepEqual(snapshot?.optionDescriptors, []);
+    for (const catalog of [filtered[0]?.models, snapshot?.models]) {
+      assert.deepEqual(
+        catalog?.map((model) => model.slug),
+        ["allowed"],
+      );
+      const descriptors = catalog?.[0]?.capabilities?.optionDescriptors;
+      assert.deepEqual(
+        descriptors?.map((option) => option.id),
+        [id],
+      );
+      const effort = descriptors?.[0];
+      assert.deepEqual(
+        effort?.type === "select" && effort.options.map((choice) => choice.id),
+        limits.maxReasoning === "medium" ? ["low", "medium"] : ["low", "medium", "high"],
+      );
+      assert.equal(effort?.currentValue, limits.maxReasoning);
+    }
+  }
+});

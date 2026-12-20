@@ -1,3 +1,6 @@
+import * as Limits from "../identity/LimitControl.testkit.ts";
+import { LimitControl } from "../identity/LimitControl.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import { assert, it } from "@effect/vitest";
 import * as TestClock from "effect/testing/TestClock";
 import {
@@ -666,9 +669,8 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
     { runEffectWorker: false },
   );
-  const startFirstTurn = Effect.gen(function* () {
+  const dispatchFirstTurn = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
     const threadId = ThreadId.make(`thread:${name}`);
     yield* orchestrator.dispatch({
       type: "thread.create",
@@ -684,14 +686,6 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       createdBy: "user",
       creationSource: "web",
     });
-    const running = yield* orchestrator.streamDomainEvents.pipe(
-      Stream.filter(
-        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-      ),
-      Stream.take(1),
-      Stream.runDrain,
-      Effect.forkScoped,
-    );
     yield* orchestrator.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make("first"),
@@ -704,13 +698,37 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       createdBy: "user",
       creationSource: "web",
     });
+    return threadId;
+  });
+  const startFirstTurn = Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const running = yield* orchestrator.streamDomainEvents.pipe(
+      Stream.filter(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+    const threadId = yield* dispatchFirstTurn;
     yield* worker.drain();
     yield* Fiber.join(running);
     // Ingestion checks turn ownership under this lock after committing the running turn.
     yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
     return threadId;
   });
-  return { cwd, events, started, steered, steeredSelections, interrupted, layer, startFirstTurn };
+  return {
+    cwd,
+    events,
+    started,
+    steered,
+    steeredSelections,
+    interrupted,
+    layer,
+    dispatchFirstTurn,
+    startFirstTurn,
+  };
 });
 
 it.effect.each([
@@ -4493,4 +4511,119 @@ it.effect("a side chat that opens with /goal gets its context on the next questi
       assert.isTrue(question?.endsWith("What is the main thread doing?"));
     }).pipe(Effect.provide(layer));
   }),
+);
+
+it.effect("Limit Control rechecks a queued selection and refuses a prohibited active steer", () =>
+  Effect.gen(function* () {
+    const { started, steered, layer, startFirstTurn } =
+      yield* nextTurnSelectionHarness("limit-steer");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const policy = yield* LimitControl;
+      const threadId = yield* startFirstTurn;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("queued"),
+        threadId,
+        messageId: MessageId.make("message:queued"),
+        text: "queued",
+        attachments: [],
+        modelSelection: composerSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.status === "queued",
+      )!;
+      yield* Limits.restrict(modelSelection);
+      yield* policy.bind(threadId, Limits.employee);
+      yield* orchestrator
+        .dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote"),
+          threadId,
+          queuedRunId: queued.id,
+          targetRunId: started[0]!.runId,
+        })
+        .pipe(Effect.flip);
+      const sql = yield* SqlClient.SqlClient;
+      const records = yield* sql<{
+        action: string;
+      }>`SELECT action FROM audit_events WHERE actor_principal_id = ${Limits.employee}`;
+      assert.sameMembers(
+        records.map(({ action }) => action),
+        ["limit_control.clamped", "limit_control.denied"],
+      );
+      assert.deepEqual(steered, []);
+      assert.isTrue(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.some(
+          (run) => run.id === queued.id && run.status === "queued",
+        ),
+      );
+    }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(Limits.layer))));
+  }),
+);
+
+it.effect.each(["start", "restart", "steer"] as const)(
+  "Limit Control denies a persisted provider-turn.%s once without a provider fallback",
+  (operation) =>
+    Effect.gen(function* () {
+      const harness = yield* nextTurnSelectionHarness(`limit-outbox-${operation}`, true);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const policy = yield* LimitControl;
+        const threadId = yield* operation === "start"
+          ? harness.dispatchFirstTurn
+          : harness.startFirstTurn;
+        const commandId = CommandId.make(operation === "start" ? "first" : operation);
+        if (operation !== "start") {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId,
+            threadId,
+            messageId: MessageId.make(`message:${operation}`),
+            text: operation,
+            attachments: [],
+            modelSelection: runSelection,
+            dispatchMode: {
+              type: operation === "restart" ? "restart_active" : "steer_active",
+              targetRunId: harness.started[0]!.runId,
+            },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        yield* Limits.restrict({ instanceId, model: "allowed-only" });
+        yield* policy.bind(threadId, Limits.employee);
+        yield* worker.drain();
+
+        const effects = (yield* outbox.listByCommandId(commandId)).filter(
+          (entry) => entry.request.type === `provider-turn.${operation}`,
+        );
+        assert.lengthOf(effects, 1);
+        assert.equal(effects[0]!.attemptCount, 1);
+        const message = "Limit control: This provider instance and model are not allowed.";
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(projection.runs, 1);
+        if (operation === "steer") {
+          assert.equal(effects[0]!.status, "failed");
+          assert.equal(effects[0]!.lastError, message);
+          assert.equal(projection.runs[0]!.status, "running");
+        } else {
+          assert.equal(effects[0]!.status, "succeeded");
+          assert.equal(projection.runs[0]!.status, "failed");
+          const item = projection.turnItems.find((item) => item.type === "error");
+          assert.equal(item?.failure.message, message);
+        }
+        assert.lengthOf(harness.started, operation === "start" ? 0 : 1);
+        assert.deepEqual(harness.steered, []);
+        const sql = yield* SqlClient.SqlClient;
+        const denials = yield* sql`SELECT action FROM audit_events
+          WHERE actor_principal_id = ${Limits.employee} AND action = 'limit_control.denied'`;
+        assert.lengthOf(denials, 1);
+      }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(Limits.layer))));
+    }),
 );

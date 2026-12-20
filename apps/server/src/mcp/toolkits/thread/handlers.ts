@@ -8,9 +8,11 @@ import {
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
+import { DispatchPrincipal, LimitControl } from "../../../identity/LimitControl.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -122,14 +124,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             message: "The scheduled task was not found.",
           });
         yield* assertClientProjectAccess(scope, existing.projectId, "project:thread.operate");
-        const { task, threadId } = yield* scheduler
-          .runNow({ id: input.taskId })
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
-            ),
-          );
+        const control = Option.getOrUndefined(yield* Effect.serviceOption(LimitControl));
+        const principal = yield* McpInvocationContext.callerPrincipal(scope, control);
+        const { task, threadId } = yield* scheduler.runNow({ id: input.taskId }).pipe(
+          Effect.provideService(DispatchPrincipal, principal),
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+          ),
+        );
         return {
           taskId: task.id,
           threadId,

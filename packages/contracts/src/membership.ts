@@ -1,3 +1,4 @@
+import { ProviderInstanceId } from "./providerInstance.ts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -210,6 +211,44 @@ export const DEFAULT_PROJECT_DISK_BYTES = 5 * 1024 * 1024 * 1024;
 export const DEFAULT_PROJECT_ATTACHMENT_BYTES = 200 * 1024 * 1024;
 export const PROJECT_QUOTA_WARNING_RATIO = 0.8;
 
+// Retain unknown keys until validation so the HTTP decoder cannot silently drop a misspelled limit.
+const closedLimitStruct = <const Fields extends Schema.Struct.Fields>(fields: Fields) =>
+  Schema.StructWithRest(Schema.Struct(fields), [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]).check(
+    Schema.makeFilter((value) => Object.keys(value).every((key) => Object.hasOwn(fields, key))),
+  );
+
+const LimitRoute = closedLimitStruct({
+  instanceId: ProviderInstanceId,
+  model: TrimmedNonEmptyString.check(Schema.isMaxLength(256), Schema.isPattern(/^[^*]+$/)),
+  reasoningOptionId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+});
+
+export const PrincipalLimitControl = closedLimitStruct({
+  subscriptionRoutes: Schema.Array(LimitRoute),
+  uncensoredRoutes: Schema.Array(LimitRoute),
+  defaultRoute: LimitRoute,
+  maxReasoning: Schema.Literals(["low", "medium", "high"]),
+  maxActiveDelegatedTasks: NonNegativeInt,
+  maxDelegationDepth: NonNegativeInt,
+}).check(
+  Schema.makeFilter((profile) => {
+    const routes = [...profile.subscriptionRoutes, ...profile.uncensoredRoutes];
+    const keys = new Set(routes.map((route) => route.instanceId + ":" + route.model));
+    return (
+      keys.size === routes.length &&
+      routes.some(
+        (route) =>
+          route.instanceId === profile.defaultRoute.instanceId &&
+          route.model === profile.defaultRoute.model &&
+          route.reasoningOptionId === profile.defaultRoute.reasoningOptionId,
+      )
+    );
+  }),
+);
+export type PrincipalLimitControl = typeof PrincipalLimitControl.Type;
+
 /** Null leaves the built-in default in place for that limit. */
 export const MemberLimits = Schema.Struct({
   principalId: PrincipalId,
@@ -399,6 +438,7 @@ export const MemberWithMemberships = Schema.Struct({
 export type MemberWithMemberships = typeof MemberWithMemberships.Type;
 
 export const MemberUpdateInput = Schema.Struct({
+  limitControl: Schema.optionalKey(Schema.NullOr(PrincipalLimitControl)),
   projectId: Schema.optionalKey(ProjectId),
   role: Schema.optionalKey(ProjectRole),
   state: Schema.optionalKey(Schema.Literals(["active", "suspended"])),

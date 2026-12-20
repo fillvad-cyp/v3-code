@@ -1,3 +1,4 @@
+import { DispatchPrincipal, LimitControl, filterProviders } from "./identity/LimitControl.ts";
 import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -435,6 +436,8 @@ export const withLateConfigDiscovery = <E, R>(
             const next = { ...current, directEndpoints: event.endpoints };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
+          case "snapshot":
+            return [event.config, [event]];
           case "keybindingsUpdated":
             return [{ ...current, ...event.payload }, [event]];
           case "providerStatuses":
@@ -1828,6 +1831,8 @@ export const layerWsRpc = (
         yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
       const projectQuotas = yield* ProjectQuotaService.ProjectQuotaService;
+      const control = Option.getOrUndefined(yield* Effect.serviceOption(LimitControl));
+      const currentControl = control?.resolve(currentSession.principalId) ?? Effect.succeed(null);
       const principalLimits = yield* PrincipalLimitsService.PrincipalLimitsService;
       const resolveNonOwnerPrincipalId = Effect.map(resolveCurrentActor, (actor) =>
         !actor.isOwner && !passesProjectChecks(actor.binding) ? actor.principalId : undefined,
@@ -2262,7 +2267,8 @@ export const layerWsRpc = (
         readonly catalogDigests?: boolean;
       }) {
         const keybindingsConfig = yield* keybindings.loadConfigState;
-        const currentProviders = yield* providerRegistry.getProviders;
+        const profile = yield* currentControl;
+        const currentProviders = filterProviders(yield* providerRegistry.getProviders, profile);
         const commandProviders = options.usageLimitsCommand
           ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
           : currentProviders;
@@ -2300,6 +2306,7 @@ export const layerWsRpc = (
           keybindingsConfigPath: config.keybindingsConfigPath,
           keybindings: keybindingsConfig.keybindings,
           issues: keybindingsConfig.issues,
+          ...(profile ? { principalLimitControl: profile } : {}),
           providers,
           ...discovery,
           observability: {
@@ -2642,7 +2649,10 @@ export const layerWsRpc = (
                             currentSession.scopes.includes(AuthProvidersManageScope),
                         },
                       )
-                  ).pipe(Effect.provide(intakeContext)),
+                  ).pipe(
+                    Effect.provide(intakeContext),
+                    Effect.provideService(DispatchPrincipal, currentSession.principalId),
+                  ),
                 )
                 .pipe(
                   Effect.tap((result) =>
@@ -2923,6 +2933,7 @@ export const layerWsRpc = (
                         }),
                       ),
                       Effect.provide(intakeContext),
+                      Effect.provideService(DispatchPrincipal, currentSession.principalId),
                     ),
                 )
                 .pipe(
@@ -3158,6 +3169,7 @@ export const layerWsRpc = (
               ),
             })
             .pipe(
+              Stream.provideService(DispatchPrincipal, currentSession.principalId),
               Stream.mapEffect((result) =>
                 Effect.map(readCurrentActor, (actor) => withVisibleWebhookUrls(result, actor)),
               ),
@@ -3169,26 +3181,33 @@ export const layerWsRpc = (
                 input.id,
                 input.schedule.type === "webhook" ? "webhooks" : "operate",
               )
-          ).pipe(Effect.andThen(scheduledTasks.upsert(input))),
+          ).pipe(
+            Effect.andThen(scheduledTasks.upsert(input)),
+            Effect.provideService(DispatchPrincipal, currentSession.principalId),
+          ),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(assertScheduledTaskAccess(input.id, "operate")),
             Effect.andThen(scheduledTasks.setEnabled(input)),
+            Effect.provideService(DispatchPrincipal, currentSession.principalId),
           ),
         [WS_METHODS.scheduledTasksDelete]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(assertScheduledTaskAccess(input.id, "operate")),
             Effect.andThen(scheduledTasks.delete(input)),
+            Effect.provideService(DispatchPrincipal, currentSession.principalId),
           ),
         [WS_METHODS.scheduledTasksRunNow]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(assertScheduledTaskAccess(input.id, "operate")),
             Effect.andThen(scheduledTasks.runNow(input)),
+            Effect.provideService(DispatchPrincipal, currentSession.principalId),
           ),
         [WS_METHODS.scheduledTasksRotateWebhookToken]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(assertScheduledTaskAccess(input.id, "webhooks")),
             Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
+            Effect.provideService(DispatchPrincipal, currentSession.principalId),
           ),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -3393,6 +3412,7 @@ export const layerWsRpc = (
                 providers = yield* providerRegistry.refreshInstance(instance.instanceId);
               }
             }
+            providers = filterProviders(providers, yield* currentControl);
             const { instanceId, cwd } = input;
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };
@@ -4629,6 +4649,16 @@ export const layerWsRpc = (
               // Buffer changes through discovery and the initial snapshot's send.
               const keybindingsChanges = yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
+              const revisions = yield* Queue.sliding<number>(1);
+              if (control && currentSession.principalId && Option.isSome(principalsRepo)) {
+                yield* Effect.forkScoped(
+                  Stream.runForEach(
+                    principalsRepo.value.streamEnvironmentAccessRevision,
+                    (revision) => Queue.offer(revisions, revision),
+                  ),
+                  { startImmediately: true },
+                );
+              }
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -4683,6 +4713,9 @@ export const layerWsRpc = (
                       )
                     : Effect.succeed(commandProviders),
                 ),
+                Stream.mapEffect((providers) =>
+                  Effect.map(currentControl, (profile) => filterProviders(providers, profile)),
+                ),
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([config.providers]), updates),
                 Stream.changesWith(
@@ -4695,6 +4728,13 @@ export const layerWsRpc = (
                   payload: { providers },
                 })),
                 Stream.debounce(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)),
+                // A profile may have tightened while this catalog was buffered.
+                Stream.mapEffect((event) =>
+                  Effect.map(currentControl, (profile) => ({
+                    ...event,
+                    payload: { providers: filterProviders(event.payload.providers, profile) },
+                  })),
+                ),
               );
               // Gate capability-specific events; older clients reject them and lose their config subscription.
               const environmentThemeUpdates =
@@ -4728,8 +4768,27 @@ export const layerWsRpc = (
                 })),
               );
 
+              const profileUpdates = Stream.concat(
+                Stream.make(config.principalLimitControl ?? null),
+                Stream.fromQueue(revisions).pipe(Stream.mapEffect(() => currentControl)),
+              ).pipe(
+                Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+                Stream.drop(1),
+                Stream.mapEffect(() =>
+                  Effect.gen(function* () {
+                    const refreshed = yield* loadServerConfig({
+                      usageLimitsCommand,
+                      workspaceSnapshotsOnDemand,
+                      deferNetworkDiscovery: false,
+                      catalogsPerCwd: yield* currentCatalogsPerCwd,
+                      catalogDigests,
+                    });
+                    return { version: 1 as const, type: "snapshot" as const, config: refreshed };
+                  }),
+                ),
+              );
               const liveUpdates = Stream.merge(
-                keybindingsUpdates,
+                Stream.merge(keybindingsUpdates, profileUpdates),
                 Stream.merge(
                   providerStatuses,
                   Stream.merge(

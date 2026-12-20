@@ -1,3 +1,9 @@
+import * as Limits from "../identity/LimitControl.testkit.ts";
+import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
+import * as LimitControl from "../identity/LimitControl.ts";
+import * as AuditEvents from "../persistence/AuditEvents.ts";
+import * as MemberLimits from "../persistence/MemberLimits.ts";
+import { PrincipalId } from "@t3tools/contracts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -3944,4 +3950,334 @@ it.effect("replays an accepted send after the project disables the instance", ()
       assert.fail(`expected ThreadManagementProviderInstanceDisabledError, got ${fresh._tag}`);
     }
   }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
+});
+
+it.effect("enforces the launch principal on dispatch and clamps an old thread selection", () => {
+  const harness = makeHarness();
+  const layer = harness.layer.pipe(
+    Layer.provideMerge(
+      LimitControl.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(MemberLimits.layer, AuditEvents.layer)),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const limits = yield* MemberLimits.MemberLimitsRepository;
+    const policy = yield* LimitControl.LimitControl;
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const actorPrincipalId = PrincipalId.make("limited-launch");
+    yield* sql`INSERT INTO principals (id,kind,display_name,status,created_at,updated_at)
+      VALUES (${actorPrincipalId},'member','Member','active',0,0)`;
+    const stale = { ...modelSelection, model: "stale" };
+    const { threadId } = yield* launches.launch({
+      ...launchInput({ command: "old", thread: "thread:old" }),
+      actorPrincipalId,
+      modelSelection: stale,
+    });
+    assert.equal(yield* policy.principalFor(threadId), actorPrincipalId);
+    yield* limits.setControl(actorPrincipalId, {
+      subscriptionRoutes: [modelSelection],
+      uncensoredRoutes: [],
+      defaultRoute: modelSelection,
+      maxReasoning: "low",
+      maxActiveDelegatedTasks: 0,
+      maxDelegationDepth: 0,
+    });
+    const blocked = yield* Effect.exit(
+      launches.launch({
+        ...launchInput({ command: "new", thread: "thread:new" }),
+        actorPrincipalId,
+        modelSelection: stale,
+      }),
+    );
+    assert.isTrue(Exit.isFailure(blocked));
+    const denied = yield* Effect.exit(
+      threads.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("forbidden"),
+        threadId,
+        modelSelection: stale,
+      }),
+    );
+    assert.isTrue(Exit.isFailure(denied));
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("safe"),
+      threadId,
+      messageId: MessageId.make("msg:safe"),
+      text: "hello",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    const projection = yield* threads.getThreadRecords(threadId, ["runs"]);
+    assert.deepEqual(projection.runs[0]?.modelSelection, {
+      ...modelSelection,
+      options: [{ id: "reasoningEffort", value: "low" }],
+    });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("Limit Control binds runtime changes and queue receipt replays on old threads", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const policy = yield* LimitControl.LimitControl;
+    yield* Limits.restrict(modelSelection);
+    for (const replay of [true, false]) {
+      const { threadId } = yield* launches.launch(
+        launchInput({
+          command: `legacy-${replay}`,
+          thread: `thread:legacy-${replay}`,
+        }),
+      );
+      const command = replay
+        ? { type: "queue.resume" as const, threadId, commandId: CommandId.make("resume") }
+        : {
+            type: "thread.runtime-mode.set" as const,
+            threadId,
+            commandId: CommandId.make("mode"),
+            runtimeMode: "approval-required" as const,
+          };
+      if (replay) yield* threads.dispatch(command);
+      assert.isUndefined(yield* policy.principalFor(threadId));
+      yield* threads
+        .dispatch(command)
+        .pipe(Effect.provideService(LimitControl.DispatchPrincipal, Limits.employee));
+      assert.equal(yield* policy.principalFor(threadId), Limits.employee);
+    }
+  }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(Limits.layer))));
+});
+
+it.effect("Limit Control admits only one concurrent child send and checks fork depth", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    yield* Limits.restrict(modelSelection);
+    const { threadId } = yield* launches.launch({
+      ...launchInput({ command: "parent", thread: "thread:parent" }),
+      actorPrincipalId: Limits.employee,
+    });
+    const children = yield* Effect.forEach(["a", "b"], (id) =>
+      launches.launch(launchInput({ command: id, thread: "thread:" + id })).pipe(
+        Effect.provideService(McpInvocationContext, {
+          environmentId: EnvironmentId.make("local"),
+          requestNamespace: "test",
+          capabilities: new Set(["orchestration"] as const),
+          issuedAt: 1,
+          client: undefined,
+          thread: {
+            threadId,
+            providerSessionId: "test",
+            providerInstanceId: modelSelection.instanceId,
+            principalId: Limits.employee,
+          },
+        }),
+      ),
+    );
+    const fork = yield* threads
+      .dispatch({
+        type: "thread.fork",
+        sourceThreadId: children[0]!.threadId,
+        targetThreadId: ThreadId.make("thread:grandchild"),
+        commandId: CommandId.make("fork"),
+        sourcePoint: { type: "latest_stable" },
+        createdBy: "user",
+        creationSource: "web",
+      })
+      .pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(fork));
+    const send = (id: ThreadId) =>
+      threads.dispatch({
+        type: "message.dispatch",
+        threadId: id,
+        commandId: CommandId.make("send:" + id),
+        messageId: MessageId.make("message:" + id),
+        text: "hello",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    const results = yield* Effect.forEach(
+      children,
+      (child) => send(child.threadId).pipe(Effect.exit),
+      { concurrency: "unbounded" },
+    );
+    assert.lengthOf(results.filter(Exit.isSuccess), 1);
+    const sql = yield* SqlClient.SqlClient;
+    const denials = yield* sql<{
+      reason: string;
+    }>`SELECT json_extract(metadata_json,'$.reason') AS reason
+      FROM audit_events WHERE action = 'limit_control.denied'`;
+    assert.sameMembers(
+      denials.map(({ reason }) => reason),
+      ["Maximum delegation depth reached.", "Maximum active delegated tasks reached."],
+    );
+    yield* send(threadId);
+  }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(Limits.layer))));
+});
+
+it.effect("Limit Control checks schedule saves, timers, bound sends and legacy ownership", () => {
+  const harness = makeHarness();
+  const layer = ScheduledTasks.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        harness.layer,
+        NodeCrypto.layer,
+        Scheduler.layer,
+        ManagedPolicy.layerTest(),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+      ),
+    ),
+    Layer.provideMerge(Limits.layer),
+  );
+  return Effect.gen(function* () {
+    const tasks = yield* ScheduledTasks.ScheduledTaskService;
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const policy = yield* LimitControl.LimitControl;
+    const asEmployee = Effect.provideService(LimitControl.DispatchPrincipal, Limits.employee);
+    const stale = { ...modelSelection, model: "obsolete" };
+    const input = {
+      title: "Periodic",
+      prompt: "Check",
+      enabled: false,
+      schedule: { type: "interval" as const, everyMs: 60_000 },
+      projectId,
+      threadId: null,
+      workspaceStrategy: { type: "root" as const },
+      modelSelection: stale,
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+    };
+    const legacy = (yield* tasks.upsert(input)).task;
+    const bound = yield* launches.launch({
+      ...launchInput({ command: "bound", thread: "thread:bound" }),
+      modelSelection: stale,
+    });
+    yield* Limits.restrict(stale);
+    const timer = (yield* tasks
+      .upsert({ ...input, enabled: true, threadMode: "new_thread" })
+      .pipe(asEmployee)).task;
+    assert.deepEqual(timer.modelSelection.options, [{ id: "reasoningEffort", value: "low" }]);
+    yield* Limits.restrict(modelSelection);
+    assert.include(
+      (yield* tasks.upsert(input).pipe(asEmployee, Effect.flip)).message,
+      "not allowed",
+    );
+    assert.include(
+      (yield* tasks.runNow({ id: legacy.id }).pipe(asEmployee, Effect.flip)).message,
+      "not assigned",
+    );
+    assert.include(
+      (yield* tasks
+        .upsert({ ...input, id: legacy.id, modelSelection })
+        .pipe(asEmployee, Effect.flip)).message,
+      "not assigned",
+    );
+    const saved = yield* tasks
+      .upsert({ ...input, modelSelection, threadId: bound.threadId, threadMode: "continue" })
+      .pipe(asEmployee);
+    const sent = yield* tasks.runNow({ id: saved.task.id });
+    assert.equal(sent.threadId, bound.threadId);
+    assert.equal(yield* policy.principalFor(bound.threadId), Limits.employee);
+    yield* TestClock.adjust("65 seconds");
+    const listed = (yield* tasks.list()).tasks.find((task) => task.id === timer.id);
+    assert.equal(listed?.lastRunStatus, "succeeded", listed?.lastRunError ?? undefined);
+    const projectThreads = yield* threads.listProjectThreads({
+      projectId,
+      includeSubagents: false,
+    });
+    const launched = projectThreads.find((thread) => thread.id !== bound.threadId)!;
+    assert.equal(yield* policy.principalFor(launched.id), Limits.employee);
+    for (const id of [bound.threadId, launched.id]) {
+      const projection = yield* threads.getThreadRecords(id, ["runs"]);
+      assert.deepEqual(projection.runs[0]?.modelSelection, {
+        ...modelSelection,
+        options: [{ id: "reasoningEffort", value: "low" }],
+      });
+    }
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("Limit Control rechecks the active child cap before retrying failed preparation", () => {
+  const harness = makeHarness({
+    fetchWorktreeBaseCommit: () =>
+      Effect.fail(
+        new GitCommandError({
+          operation: "GitVcsDriver.fetchRemote",
+          command: "git",
+          cwd: project.workspaceRoot,
+          detail: "Git could not reach the remote.",
+          exitCode: 128,
+        }),
+      ),
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const control = yield* LimitControl.LimitControl;
+    const limits = yield* MemberLimits.MemberLimitsRepository;
+    yield* Limits.restrict(modelSelection);
+    const parent = ThreadId.make("thread:parent");
+    yield* control.bind(parent, Limits.employee);
+    const launchChild = (id: string, workspace?: ThreadLaunch.ThreadLaunchWorkspaceStrategy) =>
+      launches
+        .launch(
+          launchInput({
+            command: "launch:" + id,
+            thread: "thread:" + id,
+            message: id,
+            ...(workspace ? { workspace } : {}),
+          }),
+        )
+        .pipe(
+          Effect.provideService(McpInvocationContext, {
+            environmentId: EnvironmentId.make("local"),
+            requestNamespace: "test",
+            capabilities: new Set(["orchestration"] as const),
+            issuedAt: 1,
+            client: undefined,
+            thread: {
+              threadId: parent,
+              providerSessionId: "test",
+              providerInstanceId: modelSelection.instanceId,
+              principalId: Limits.employee,
+            },
+          }),
+        );
+    const { threadId } = yield* launchChild("failed", {
+      type: "worktree",
+      baseRef: "main",
+      startFromOrigin: true,
+    });
+    const failed = (yield* preparationSettled(threadId)).runs[0]!;
+    assert.equal(failed.status, "failed");
+    yield* launchChild("active");
+    const retry = (id: string) =>
+      threads.dispatch({
+        type: "prepared-run.retry",
+        commandId: CommandId.make(id),
+        threadId,
+        runId: failed.id,
+      });
+    const denied = yield* retry("retry:limited").pipe(Effect.flip);
+    assert.equal(denied._tag, "OrchestratorCommandRejectedError");
+    assert.equal((yield* threads.getThreadProjection(threadId)).runs[0]?.status, "failed");
+    const sql = yield* SqlClient.SqlClient;
+    const records = yield* sql`SELECT 1 FROM audit_events WHERE action = 'limit_control.denied'
+      AND json_extract(metadata_json, '$.reason') = 'Maximum active delegated tasks reached.'`;
+    assert.lengthOf(records, 1);
+    yield* limits.setControl(Limits.employee, null);
+    yield* retry("retry:unrestricted");
+    assert.equal((yield* threads.getThreadProjection(threadId)).runs[0]?.status, "preparing");
+  }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(Limits.layer))));
 });

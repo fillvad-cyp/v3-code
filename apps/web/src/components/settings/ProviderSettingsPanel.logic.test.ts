@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildProviderInstanceOverridePatch,
   resolveRemoteOperateAccess,
+  visibleProviderRows,
 } from "./ProviderSettingsPanel.logic";
 
 describe("buildProviderInstanceOverridePatch", () => {
@@ -110,5 +111,18 @@ describe("remote operate access", () => {
         hasError: false,
       }),
     ).toBe("denied");
+  });
+});
+
+describe("visibleProviderRows", () => {
+  const rows = ["codex", "claudeAgent", "codex_work"].map((id) => ({
+    instanceId: ProviderInstanceId.make(id),
+  }));
+
+  it("keeps unrestricted slots but hides every unavailable instance under limit control", () => {
+    expect(visibleProviderRows(rows, [], false)).toBe(rows);
+    expect(visibleProviderRows(rows, [], true)).toEqual([]);
+    const allowed = [{ instanceId: ProviderInstanceId.make("codex_work") }];
+    expect(visibleProviderRows(rows, allowed, true)).toEqual([rows[2]]);
   });
 });

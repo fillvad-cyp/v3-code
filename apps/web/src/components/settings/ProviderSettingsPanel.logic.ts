@@ -15,6 +15,17 @@ export interface ProviderEnvironmentOptionLike {
   readonly label: string;
 }
 
+// Built-in slots and saved instances may be absent from the principal's catalog.
+export function visibleProviderRows<T extends { readonly instanceId: ProviderInstanceId }>(
+  rows: readonly T[],
+  providers: readonly { readonly instanceId: ProviderInstanceId }[],
+  limited: boolean,
+): readonly T[] {
+  if (!limited) return rows;
+  const allowed = new Set(providers.map((provider) => provider.instanceId));
+  return rows.filter((row) => allowed.has(row.instanceId));
+}
+
 export function isProviderSettingsEnvironmentAvailable(input: {
   readonly connectionPhase: EnvironmentConnectionPhase;
   readonly hasServerConfig: boolean;

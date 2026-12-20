@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
-import { MemberLimits, PrincipalId } from "@t3tools/contracts";
+import { MemberLimits, PrincipalId, PrincipalLimitControl } from "@t3tools/contracts";
 
 import {
   type MemberLimitsRepositoryError,
@@ -43,6 +43,13 @@ function toSqlOrDecodeError(sqlOperation: string, decodeOperation: string) {
 export class MemberLimitsRepository extends Context.Service<
   MemberLimitsRepository,
   {
+    readonly getControl: (
+      id: PrincipalId,
+    ) => Effect.Effect<PrincipalLimitControl | null, MemberLimitsRepositoryError>;
+    readonly setControl: (
+      id: PrincipalId,
+      control: PrincipalLimitControl | null,
+    ) => Effect.Effect<void, MemberLimitsRepositoryError>;
     readonly get: (
       principalId: PrincipalId,
     ) => Effect.Effect<MemberLimits | undefined, MemberLimitsRepositoryError>;
@@ -103,7 +110,27 @@ const make = Effect.gen(function* () {
       `,
   });
 
+  const controlJson = Schema.fromJsonString(PrincipalLimitControl);
+  const getControl = SqlSchema.findOneOption({
+    Request: PrincipalId,
+    Result: Schema.Struct({ control: Schema.NullOr(controlJson) }),
+    execute: (id) => sql`SELECT l.limit_control_json AS control FROM member_limits l
+      JOIN principals p ON p.id = l.principal_id WHERE l.principal_id = ${id} AND p.kind <> 'owner'`,
+  });
   return MemberLimitsRepository.of({
+    getControl: Effect.fn("MemberLimitsRepository.getControl")((id) =>
+      getControl(id).pipe(
+        Effect.map((row) => Option.getOrUndefined(row)?.control ?? null),
+        Effect.mapError(toSqlOrDecodeError("getControl", "PrincipalLimitControl")),
+      ),
+    ),
+    setControl: Effect.fn("MemberLimitsRepository.setControl")((id, control) =>
+      Effect.gen(function* () {
+        const json = control === null ? null : yield* Schema.encodeEffect(controlJson)(control);
+        yield* sql`INSERT INTO member_limits (principal_id, limit_control_json) VALUES (${id}, ${json})
+          ON CONFLICT(principal_id) DO UPDATE SET limit_control_json = excluded.limit_control_json`;
+      }).pipe(Effect.mapError(toSqlOrDecodeError("setControl", "PrincipalLimitControl"))),
+    ),
     get: Effect.fn("MemberLimitsRepository.get")((principalId) =>
       getRow(principalId).pipe(
         Effect.mapError(toSqlOrDecodeError("getMemberLimits", "MemberLimits")),

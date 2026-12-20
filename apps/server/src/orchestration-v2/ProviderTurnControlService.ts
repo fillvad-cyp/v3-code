@@ -1,3 +1,4 @@
+import { LimitControl } from "../identity/LimitControl.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   MessageId,
@@ -121,6 +122,7 @@ export const layer: Layer.Layer<
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
+    const control = Option.getOrUndefined(yield* Effect.serviceOption(LimitControl));
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -447,6 +449,23 @@ export const layer: Layer.Layer<
               providerTurnId: input.providerTurnId,
               cause: "The persisted steering message or target run is missing.",
             });
+          }
+          // A durable steer may outlive the profile under which it was accepted.
+          if (control) {
+            for (const selection of [run.modelSelection, input.modelSelection]) {
+              if (!selection) continue;
+              yield* control.select(input.threadId, selection, "execution").pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderTurnControlError({
+                      threadId: input.threadId,
+                      operation: "steer",
+                      providerTurnId: input.providerTurnId,
+                      cause,
+                    }),
+                ),
+              );
+            }
           }
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,

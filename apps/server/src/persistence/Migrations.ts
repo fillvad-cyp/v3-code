@@ -127,6 +127,8 @@ import Migration0116 from "./Migrations/116_LimitsAndQuotas.ts";
 import Migration0117 from "./Migrations/117_ProjectIsolation.ts";
 import Migration0118 from "./Migrations/118_Crm.ts";
 import Migration0119 from "./Migrations/119_AuditHashChain.ts";
+import Migration0120 from "./Migrations/120_PrincipalLimitControl.ts";
+import Migration0121 from "./Migrations/121_ScheduledTaskPrincipal.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -249,6 +251,8 @@ const migrationEntries = [
   [117, "ProjectIsolation", Migration0117],
   [118, "Crm", Migration0118],
   [119, "AuditHashChain", Migration0119],
+  [120, "PrincipalLimitControl", Migration0120],
+  [121, "ScheduledTaskPrincipal", Migration0121],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

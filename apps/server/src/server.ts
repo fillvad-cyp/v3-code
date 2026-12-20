@@ -1,3 +1,4 @@
+import * as LimitControl from "./identity/LimitControl.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
@@ -1367,6 +1368,12 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
           Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+        ),
+      ),
+      Layer.provide(
+        LimitControl.layer.pipe(
+          Layer.provide(layerIdentityRepositories),
+          Layer.provide(layerPersistence),
         ),
       ),
       Layer.provide(layerActivation),

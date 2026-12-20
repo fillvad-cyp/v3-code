@@ -1089,6 +1089,9 @@ export const layer = HttpApiBuilder.group(
                 : { projectId: args.payload.projectId }),
               ...(args.payload.role === undefined ? {} : { role: args.payload.role }),
               ...(args.payload.state === undefined ? {} : { state: args.payload.state }),
+              ...(args.payload.limitControl === undefined
+                ? {}
+                : { limitControl: args.payload.limitControl }),
               ...(args.payload.ceiling === undefined ? {} : { ceiling: args.payload.ceiling }),
               audit: {
                 sessionId: session.sessionId,

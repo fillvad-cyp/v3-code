@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vite-plus/test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -6,6 +8,9 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
+import { DraftId } from "../../composerDraftStore";
+import * as chatViewLogic from "../ChatView.logic";
+import { useComposerProviderModel } from "./useComposerProviderModel";
 import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
 
@@ -55,6 +60,80 @@ function selections(
 ): ReadonlyArray<ProviderOptionSelection> {
   return entries.map(([id, value]) => ({ id, value }));
 }
+
+it("keeps both allowed instances selectable and respects each route's reasoning option", () => {
+  const subscription = {
+    instanceId: ProviderInstanceId.make("antigravity"),
+    model: MODEL,
+    reasoningOptionId: "thought_level",
+  };
+  const uncensored = {
+    instanceId: ProviderInstanceId.make("opencode"),
+    model: MODEL,
+    reasoningOptionId: "variant",
+  };
+  const routes = [subscription, uncensored];
+  using resolve = vi.spyOn(chatViewLogic, "resolveComposerProviderSelection");
+  function Composer({ route }: { route: typeof subscription }) {
+    const options = selections([route.reasoningOptionId, "low"]);
+    const state = useComposerProviderModel({
+      providerStatuses: routes.map(({ instanceId, reasoningOptionId }) => ({
+        instanceId,
+        driver: ProviderDriverKind.make(instanceId),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        version: null,
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: modelWith([
+          selectDescriptor(reasoningOptionId, [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ]),
+        ]),
+        skills: [],
+        slashCommands: [],
+      })),
+      settings: {
+        ...DEFAULT_UNIFIED_SETTINGS,
+        providerInstances: {
+          [subscription.instanceId]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+          },
+          [uncensored.instanceId]: { driver: ProviderDriverKind.make("opencode"), enabled: true },
+        },
+      },
+      limitControl: {
+        subscriptionRoutes: [subscription],
+        uncensoredRoutes: [uncensored],
+        defaultRoute: subscription,
+        maxReasoning: "high",
+        maxActiveDelegatedTasks: 1,
+        maxDelegationDepth: 1,
+      },
+      activeProjectId: null,
+      threadRef: DraftId.make("limited"),
+      threadModelSelection: { instanceId: route.instanceId, model: MODEL, options },
+      projectModelSelection: null,
+      promptInjectionState: "none",
+      threadStarted: false,
+      candidateInstanceIds: [subscription.instanceId],
+      lockedProvider: null,
+      lockedInstanceId: null,
+    });
+    expect(state.selectedInstanceId).toBe(route.instanceId);
+    expect(state.composerProviderState.modelOptionsForDispatch).toEqual(options);
+    return null;
+  }
+  for (const route of routes) {
+    renderToStaticMarkup(<Composer route={route} />);
+    expect(resolve.mock.lastCall?.[0].entries.map((entry) => entry.instanceId)).toEqual(
+      routes.map((entry) => entry.instanceId),
+    );
+  }
+});
 
 describe("getComposerProviderState", () => {
   it("uses descriptor defaults for display without dispatching them as overrides", () => {
