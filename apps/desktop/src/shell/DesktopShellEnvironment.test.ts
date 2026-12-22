@@ -1130,4 +1130,53 @@ describe("DesktopShellEnvironment", () => {
       assert.equal(env.XDG_SESSION_TYPE, "wayland");
     }),
   );
+
+  it.effect(
+    "forwards V3CODE_RELEASE_BASE_URL and legacy T3CODE_RELEASE_BASE_URL from the login shell",
+    () =>
+      Effect.gen(function* () {
+        const env: NodeJS.ProcessEnv = {
+          SHELL: "/bin/bash",
+          PATH: "/usr/bin",
+        };
+        const commands: Array<string> = [];
+
+        yield* runShellEnvironment({
+          env,
+          platform: "linux",
+          handler: (command) => {
+            if (command._tag === "StandardCommand") {
+              commands.push(String(command.args.at(-1)));
+            }
+            return envOutput({
+              PATH: "/usr/local/bin:/usr/bin",
+              V3CODE_RELEASE_BASE_URL: "https://releases.v3.example/files",
+              T3CODE_RELEASE_BASE_URL: "https://legacy.t3.example/files",
+            });
+          },
+          use: (service) =>
+            Effect.gen(function* () {
+              const prepared = yield* service.awaitDiscovery;
+              const snapshot = yield* Stream.runHead(service.updates);
+              assert.isTrue(Option.isSome(snapshot));
+              if (Option.isSome(snapshot)) {
+                assert.equal(
+                  snapshot.value.environment.V3CODE_RELEASE_BASE_URL,
+                  "https://releases.v3.example/files",
+                );
+                assert.equal(
+                  snapshot.value.environment.T3CODE_RELEASE_BASE_URL,
+                  "https://legacy.t3.example/files",
+                );
+              }
+              return prepared;
+            }),
+        });
+
+        assert.include(commands[0] ?? "", "V3CODE_RELEASE_BASE_URL");
+        assert.include(commands[0] ?? "", "T3CODE_RELEASE_BASE_URL");
+        assert.equal(env.V3CODE_RELEASE_BASE_URL, "https://releases.v3.example/files");
+        assert.equal(env.T3CODE_RELEASE_BASE_URL, "https://legacy.t3.example/files");
+      }),
+  );
 });

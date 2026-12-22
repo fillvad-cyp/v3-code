@@ -1,5 +1,4 @@
 import { assert, describe, it } from "@effect/vitest";
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,7 +7,6 @@ import * as Option from "effect/Option";
 import * as CloudLink from "../cloud/CloudLink.ts";
 import * as ConnectReachability from "../cloud/ConnectReachability.ts";
 import * as NpmRelease from "../cloud/npmRelease.ts";
-import * as ServerSelfUpdate from "../cloud/selfUpdate.ts";
 import { detectServerEnvironmentMachineKind } from "../environment/ServerEnvironmentMachine.ts";
 import * as FeedbackService from "../feedback/FeedbackService.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
@@ -49,25 +47,6 @@ describe("V3 Code privacy & anti-update guards", () => {
       assert.isNull(yield* releases.get({ spec: "latest" }));
       assert.isNull(yield* releases.get({ spec: "nightly" }));
     }).pipe(Effect.provide(NpmRelease.layer)),
-  );
-
-  it.effect("permanently disables server self-updates and desktop update commits", () =>
-    Effect.gen(function* () {
-      assert.isNull(
-        ServerSelfUpdate.resolveServerSelfUpdateCapability({
-          desktopManaged: true,
-          launcherManaged: true,
-        }),
-      );
-      const updater = yield* ServerSelfUpdate.ServerSelfUpdate;
-      const updateErr = yield* updater
-        .update({ targetVersion: TrimmedNonEmptyString.make("9.9.9") })
-        .pipe(Effect.flip);
-      assert.equal(updateErr._tag, "ServerSelfUpdateError");
-
-      const commitErr = yield* updater.commitDesktopUpdate("req-1").pipe(Effect.flip);
-      assert.equal(commitErr._tag, "ServerSelfUpdateError");
-    }).pipe(Effect.provide(ServerSelfUpdate.layer)),
   );
 
   it.effect("permanently disables agent feedback submission and storage", () =>

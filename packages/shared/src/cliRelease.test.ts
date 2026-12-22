@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  CLI_RELEASES_PAGE_URL,
+  cliArchiveFileName,
+  cliArchiveTarCommand,
+  cliReleaseAssetUrl,
+  cliReleaseDownloadBaseUrl,
+  cliReleaseIndexPageUrl,
+  newestCliReleaseVersion,
+  parseChecksums,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
   it("parses sha256sum output including binary-mode markers", () => {
@@ -38,5 +47,18 @@ describe("cliRelease", () => {
     expect(newestCliReleaseVersion(releases, "nightly")).toBe("1.2.4-nightly.20260912.7");
     expect(newestCliReleaseVersion(releases, "stable")).toBe("1.2.3");
     expect(newestCliReleaseVersion([{ tag_name: "v1.2.3" }], "preview")).toBeUndefined();
+  });
+
+  it("points default release and archive URLs exclusively at fillvad-cyp/v3-code", () => {
+    expect(CLI_RELEASES_PAGE_URL).toBe("https://github.com/fillvad-cyp/v3-code/releases");
+    expect(cliReleaseDownloadBaseUrl("0.2.5")).toBe(
+      "https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.5",
+    );
+    expect(cliReleaseAssetUrl("0.2.5", cliArchiveFileName("0.2.5", "linux-x64"))).toBe(
+      "https://github.com/fillvad-cyp/v3-code/releases/download/v0.2.5/v3-0.2.5-linux-x64.tar.gz",
+    );
+    expect(cliReleaseIndexPageUrl(2)).toBe(
+      "https://api.github.com/repos/fillvad-cyp/v3-code/releases?per_page=100&page=2",
+    );
   });
 });

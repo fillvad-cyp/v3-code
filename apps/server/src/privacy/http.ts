@@ -271,7 +271,7 @@ function buildPrivacyShieldStatus(
     proxyEnabled: effectiveProxyDisplay !== null,
     proxyDisplay: effectiveProxyDisplay,
     zeroTelemetry: true,
-    autoUpdatesDisabled: true,
+    autoUpdatesDisabled: false,
   };
 }
 

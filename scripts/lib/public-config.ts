@@ -42,8 +42,6 @@ export function loadRepoEnv({
     T3CODE_TELEMETRY_ENABLED: "false",
     T3CODE_OTEL_SDK_DISABLED: "true",
     OTEL_SDK_DISABLED: "true",
-    T3CODE_DISABLE_AUTO_UPDATE: "1",
-    V3CODE_DISABLE_AUTO_UPDATE: "1",
   };
 }
 

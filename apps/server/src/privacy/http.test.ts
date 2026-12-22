@@ -107,7 +107,7 @@ describe("Privacy HTTP routes", () => {
         proxyEnabled: true,
         proxyDisplay: "socks5h://127.0.0.1:9050",
         zeroTelemetry: true,
-        autoUpdatesDisabled: true,
+        autoUpdatesDisabled: false,
       });
     }).pipe(
       Effect.provide(

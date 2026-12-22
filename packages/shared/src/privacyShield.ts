@@ -20,7 +20,7 @@ export interface PrivacyShieldStatus {
   readonly proxyEnabled: boolean;
   readonly proxyDisplay: string | null;
   readonly zeroTelemetry: true;
-  readonly autoUpdatesDisabled: true;
+  readonly autoUpdatesDisabled: false;
 }
 
 /**

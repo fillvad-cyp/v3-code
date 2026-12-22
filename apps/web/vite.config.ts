@@ -48,7 +48,8 @@ const configuredReleaseChannel =
   process.env.V3CODE_BUILT_DEV === "1" || process.env.T3CODE_BUILT_DEV === "1"
     ? "dev"
     : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
-const configuredDesktopUpdateRepository = "";
+const configuredDesktopUpdateRepository =
+  process.env.V3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() || "fillvad-cyp/v3-code";
 const configuredHostedAppUrl: string | undefined = undefined;
 const sourcemapEnv = process.env.T3CODE_WEB_SOURCEMAP?.trim().toLowerCase();
 

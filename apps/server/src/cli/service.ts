@@ -128,8 +128,8 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
   if (status.supported && !status.installed) {
     // A new service listens on this machine only, until `t3 up` opens the local network.
     const { entries } = yield* readServiceEnv(baseDir);
-    if (entries.T3CODE_LAN === undefined && entries.T3CODE_HOST === undefined) {
-      yield* writeServiceEnv(baseDir, { T3CODE_LAN: "false" });
+    if (entries.V3CODE_LAN === undefined && entries.V3CODE_HOST === undefined) {
+      yield* writeServiceEnv(baseDir, { V3CODE_LAN: "false" });
     }
   }
   if (

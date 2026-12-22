@@ -1,3 +1,6 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import { m as resolveMessage } from "~/i18n/messages";
 import { NotificationSettings } from "./NotificationSettings";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -28,6 +31,16 @@ import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+import {
+  canCheckForUpdate,
+  getDesktopUpdateActionError,
+  getDesktopUpdateButtonTooltip,
+  getDesktopUpdateDisabledReason,
+  getDesktopUpdateInstallConfirmationMessage,
+  installDesktopUpdate,
+  isDesktopUpdateButtonDisabled,
+  resolveDesktopUpdateButtonAction,
+} from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { isElectron } from "../../env";
@@ -49,6 +62,7 @@ import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow } from "./SnoozePresetsSettings";
+import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
   getTextGenerationModelOptionsByInstance,
@@ -67,6 +81,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   autoSettleDaysField,
   cancelAutoSettleDaysField,
@@ -97,6 +112,8 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PrivacyShieldSettingsSection } from "./PrivacyShieldSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
+import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
+import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -2191,6 +2208,170 @@ export function MaintenanceSettingsPanel() {
   );
 }
 
+function AboutVersionSection() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const messages = useMessages();
+  const updateState = useDesktopUpdateState();
+  const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
+  const checkProviderUpdates = useCheckProviderUpdates();
+  const hasDesktopBridge = typeof window !== "undefined" && Boolean(window.desktopBridge);
+  const primaryPolicy = usePrimaryManagedPolicy();
+  const updatesDenial = hasDesktopBridge
+    ? managedUpdatesDenial(primaryPolicy, messages)
+    : undefined;
+
+  const handleButtonClick = async () => {
+    const bridge = window.desktopBridge;
+    if (!bridge) return;
+
+    const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
+
+    if (action === "download") {
+      void downloadLocalUpdate(bridge, { notifyDownloaded: false });
+      return;
+    }
+
+    if (action === "install") {
+      if (isUpdateActionPending) return;
+      setIsUpdateActionPending(true);
+      let confirmed = false;
+      try {
+        confirmed = await ensureLocalApi().dialogs.confirm(
+          getDesktopUpdateInstallConfirmationMessage(
+            updateState ?? { availableVersion: null, downloadedVersion: null },
+          ),
+          { initialFocus: "confirm" },
+        );
+      } catch (error) {
+        setIsUpdateActionPending(false);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt("Could not confirm update"),
+            description:
+              error instanceof Error
+                ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                : gt("Update confirmation failed."),
+          }),
+        );
+        return;
+      }
+      if (!confirmed) {
+        setIsUpdateActionPending(false);
+        return;
+      }
+      void installDesktopUpdate(bridge)
+        .then((result) => {
+          const actionError = getDesktopUpdateActionError(result);
+          if (!actionError) return;
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Could not install update"),
+              description: actionError,
+            }),
+          );
+        })
+        .catch((error: unknown) => {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Could not install update"),
+              description:
+                error instanceof Error
+                  ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                  : gt("Install failed."),
+            }),
+          );
+        })
+        .finally(() => setIsUpdateActionPending(false));
+      return;
+    }
+
+    if (typeof bridge.checkForUpdate !== "function") return;
+    void checkProviderUpdates();
+    void bridge
+      .checkForUpdate()
+      .then((result) => {
+        if (!result.checked) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Could not check for updates"),
+              description:
+                updatesDenial ??
+                result.state.message ??
+                gt("Automatic updates are not available in this build."),
+            }),
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt("Could not check for updates"),
+            description:
+              error instanceof Error
+                ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                : gt("Update check failed."),
+          }),
+        );
+      });
+  };
+
+  const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
+  const buttonTooltip = updateState ? getDesktopUpdateButtonTooltip(updateState, messages) : null;
+  const buttonDisabled =
+    action === "none"
+      ? !canCheckForUpdate(updateState)
+      : isDesktopUpdateButtonDisabled(updateState);
+
+  const actionLabel: Record<string, string> = { download: gt("Download"), install: gt("Install") };
+  const statusLabel: Record<string, string> = {
+    checking: gt("Checking…"),
+    downloading: gt("Downloading…"),
+    "up-to-date": gt("Up to Date"),
+  };
+  const buttonLabel =
+    actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt("Check for Updates");
+  const description =
+    action === "download" || action === "install"
+      ? gt("Update available.")
+      : (getDesktopUpdateDisabledReason(updateState, updatesDenial, messages) ??
+        gt("Current version of the application."));
+
+  return (
+    <>
+      <SettingsRow
+        id={setting("app-version").id}
+        title={<AboutVersionTitle />}
+        description={description}
+        managed={updatesDenial}
+        control={
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={buttonDisabled || isUpdateActionPending}
+                  onClick={handleButtonClick}
+                >
+                  {buttonLabel}
+                </Button>
+              }
+            />
+            {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}
+          </Tooltip>
+        }
+      />
+      {hasDesktopBridge ? <CliCommandSettingsRow /> : null}
+    </>
+  );
+}
+
 export function AboutSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -2225,14 +2406,20 @@ export function AboutSettingsPanel() {
             }
           />
         ) : null}
-        <SettingsRow
-          id={setting("app-version").id}
-          title={<AboutVersionTitle />}
-          description={gt(
-            "V3 Code: independent, zero-telemetry open-source fork. Automatic updates and cloud relay are disabled.",
-          )}
-        />
-        {hasDesktopBridge ? <CliCommandSettingsRow /> : null}
+        {isElectron ? (
+          <AboutVersionSection />
+        ) : (
+          <>
+            <SettingsRow
+              id={setting("app-version").id}
+              title={<AboutVersionTitle />}
+              description={gt(
+                "V3 Code: independent, zero-telemetry open-source fork. Cloud relay is disabled.",
+              )}
+            />
+            {hasDesktopBridge ? <CliCommandSettingsRow /> : null}
+          </>
+        )}
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...setting("welcome-page")}
@@ -2250,7 +2437,7 @@ export function AboutSettingsPanel() {
         <SettingsRow
           {...setting("privacy-policy")}
           description={gt(
-            "Zero telemetry: V3 Code sends no analytics, tracing, error reports, or update checks. All data stays on your machines.",
+            "Zero telemetry: V3 Code sends no analytics, tracing, or error reports. All data stays on your machines.",
           )}
         />
         <SettingsRow

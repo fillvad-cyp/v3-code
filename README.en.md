@@ -72,19 +72,19 @@ Run `v3 --ghost` and everything lives **in RAM only**. No logs, no disk history.
 
 ## V3 Code vs T3 Code
 
-| What Actually Matters                             | Official T3 Code                         | **V3 Code**                                |
-| :------------------------------------------------ | :--------------------------------------- | :----------------------------------------- |
-| **Analytics & telemetry**                         | Enabled (PostHog, traces, ID collection) | **100% removed (0 bytes)**                 |
-| **Cloud accounts & relays**                       | Required for remote (Clerk, relays)      | **None — direct connections only**         |
-| **Background auto-updates & fetches**             | Runs automatically                       | **Permanently disabled**                   |
-| **Pop-up / Pop-out chat windows + Always-on-Top** | No                                       | **Yes (`Ctrl/Cmd + Click` + PiP)**         |
-| **Secret & `.env` leak protection in prompts**    | No                                       | **Yes (warn / auto-mask / block)**         |
-| **Zero-trace RAM mode (Ghost Mode)**              | No                                       | **Yes (`v3 --ghost`)**                     |
-| **Proxy / Tor + Kill-Switch + Profiles**          | No                                       | **Built in (6-module Privacy Vault)**      |
-| **Self-destructing chats & Panic Button**         | No                                       | **Yes (Burn-TTL + Boss Key + Panic Wipe)** |
-| **Auto-strip GPS/EXIF from uploaded photos**      | No                                       | **On by default**                          |
-| **iPhone app without Xcode / App Store**          | No                                       | **Yes (2-tap Safari PWA)**                 |
-| **Cloud outage / paywall risk**                   | Remote breaks if upstream goes down      | **100% independent forever**               |
+| What Actually Matters                             | Official T3 Code                         | **V3 Code**                                         |
+| :------------------------------------------------ | :--------------------------------------- | :-------------------------------------------------- |
+| **Analytics & telemetry**                         | Enabled (PostHog, traces, ID collection) | **100% removed (0 bytes)**                          |
+| **Cloud accounts & relays**                       | Required for remote (Clerk, relays)      | **None — direct connections only**                  |
+| **Background auto-updates & fetches**             | Runs automatically                       | **Updates are user-initiated, via GitHub Releases** |
+| **Pop-up / Pop-out chat windows + Always-on-Top** | No                                       | **Yes (`Ctrl/Cmd + Click` + PiP)**                  |
+| **Secret & `.env` leak protection in prompts**    | No                                       | **Yes (warn / auto-mask / block)**                  |
+| **Zero-trace RAM mode (Ghost Mode)**              | No                                       | **Yes (`v3 --ghost`)**                              |
+| **Proxy / Tor + Kill-Switch + Profiles**          | No                                       | **Built in (6-module Privacy Vault)**               |
+| **Self-destructing chats & Panic Button**         | No                                       | **Yes (Burn-TTL + Boss Key + Panic Wipe)**          |
+| **Auto-strip GPS/EXIF from uploaded photos**      | No                                       | **On by default**                                   |
+| **iPhone app without Xcode / App Store**          | No                                       | **Yes (2-tap Safari PWA)**                          |
+| **Cloud outage / paywall risk**                   | Remote breaks if upstream goes down      | **100% independent forever**                        |
 
 > **Bottom line:** if upstream clouds go down, get blocked, or turn paid, V3 Code doesn't care. Your agents, your code, and your chats always talk directly over `localhost`, Wi-Fi LAN, Tailscale, or SSH.
 

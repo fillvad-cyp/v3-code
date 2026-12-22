@@ -11,6 +11,9 @@ const trimNonEmptyOption = (value: string): Option.Option<string> => {
 export const trimmedString = (name: string) =>
   Config.String(name).pipe(Config.option, Config.map(Option.flatMap(trimNonEmptyOption)));
 
+const optionalBoolean = (name: string) =>
+  Config.Boolean(name).pipe(Config.option, Config.map(Option.getOrElse(() => false)));
+
 const commaSeparatedStrings = (name: string) =>
   trimmedString(name).pipe(
     Config.map(
@@ -54,8 +57,14 @@ export const DesktopConfig = Config.all({
   ),
   desktopLauncherPath: trimmedString("V3CODE_DESKTOP_LAUNCHER_PATH"),
   appImagePath: trimmedString("APPIMAGE"),
-  disableAutoUpdate: Config.succeed(true),
-  mockUpdates: Config.succeed(false),
+  disableAutoUpdate: Config.all([
+    optionalBoolean("V3CODE_DISABLE_AUTO_UPDATE"),
+    optionalBoolean("T3CODE_DISABLE_AUTO_UPDATE"),
+  ]).pipe(Config.map(([v3, t3]) => v3 || t3)),
+  mockUpdates: Config.all([
+    optionalBoolean("V3CODE_DESKTOP_MOCK_UPDATES"),
+    optionalBoolean("T3CODE_DESKTOP_MOCK_UPDATES"),
+  ]).pipe(Config.map(([v3, t3]) => v3 || t3)),
   mockUpdateServerPort: Config.Port("V3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT").pipe(
     Config.withDefault(3000),
   ),

@@ -5,25 +5,37 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import { beforeEach, vi } from "vite-plus/test";
 
-const { autoUpdaterMock } = vi.hoisted(() => ({
-  autoUpdaterMock: {
-    autoDownload: false,
-    autoInstallOnAppQuit: false,
-    allowPrerelease: false,
-    allowDowngrade: false,
-    fullChangelog: false,
-    disableDifferentialDownload: false,
-    channel: null as string | null,
-    setFeedURL: vi.fn(),
-    checkForUpdates: vi.fn(),
-    downloadUpdate: vi.fn(),
-    quitAndInstall: vi.fn(),
-    on: vi.fn(),
-    removeListener: vi.fn(),
-  },
-}));
+const { MockAppImageUpdater, spawnLogProtoMock, autoUpdaterMock } = vi.hoisted(() => {
+  const spawnLogProtoMock =
+    vi.fn<(cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>>();
+  class MockAppImageUpdater {
+    spawnLog(...args: Parameters<typeof spawnLogProtoMock>): ReturnType<typeof spawnLogProtoMock> {
+      return spawnLogProtoMock.apply(this, args);
+    }
+  }
+  return {
+    MockAppImageUpdater,
+    spawnLogProtoMock,
+    autoUpdaterMock: {
+      autoDownload: false,
+      autoInstallOnAppQuit: false,
+      allowPrerelease: false,
+      allowDowngrade: false,
+      fullChangelog: false,
+      disableDifferentialDownload: false,
+      channel: null as string | null,
+      setFeedURL: vi.fn(),
+      checkForUpdates: vi.fn(),
+      downloadUpdate: vi.fn(),
+      quitAndInstall: vi.fn(),
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    },
+  };
+});
 
 vi.mock("electron-updater", () => ({
+  AppImageUpdater: MockAppImageUpdater,
   autoUpdater: autoUpdaterMock,
 }));
 
@@ -36,6 +48,9 @@ describe("ElectronUpdater", () => {
   });
 
   beforeEach(() => {
+    Object.setPrototypeOf(autoUpdaterMock, Object.prototype);
+    delete (autoUpdaterMock as unknown as { spawnLog?: unknown }).spawnLog;
+    spawnLogProtoMock.mockReset().mockResolvedValue(true);
     autoUpdaterMock.autoDownload = false;
     autoUpdaterMock.autoInstallOnAppQuit = false;
     autoUpdaterMock.allowPrerelease = false;
@@ -51,20 +66,17 @@ describe("ElectronUpdater", () => {
     autoUpdaterMock.removeListener.mockReset();
   });
 
-  it.effect("configures the GitHub Releases feed and defaults when creating the service", () =>
-    Effect.gen(function* () {
-      yield* ElectronUpdater.ElectronUpdater;
+  it.effect(
+    "sets updater defaults without overriding the packaged feed when creating the service",
+    () =>
+      Effect.gen(function* () {
+        yield* ElectronUpdater.ElectronUpdater;
 
-      assert.isTrue(autoUpdaterMock.autoDownload);
-      assert.isTrue(autoUpdaterMock.autoInstallOnAppQuit);
-      assert.equal(autoUpdaterMock.setFeedURL.mock.calls.length, 1);
-      assert.deepEqual(autoUpdaterMock.setFeedURL.mock.calls[0]?.[0], {
-        provider: "github",
-        owner: "fillvad-cyp",
-        repo: "v3-code",
-      });
-      assert.equal(autoUpdaterMock.checkForUpdates.mock.calls.length, 0);
-    }).pipe(Effect.provide(ElectronUpdater.layer)),
+        assert.isTrue(autoUpdaterMock.autoDownload);
+        assert.isTrue(autoUpdaterMock.autoInstallOnAppQuit);
+        assert.equal(autoUpdaterMock.setFeedURL.mock.calls.length, 0);
+        assert.equal(autoUpdaterMock.checkForUpdates.mock.calls.length, 0);
+      }).pipe(Effect.provide(ElectronUpdater.layer)),
   );
 
   it.effect("maps channels and forwards configuration setters to autoUpdater", () =>
@@ -93,7 +105,8 @@ describe("ElectronUpdater", () => {
       assert.isTrue(yield* updater.allowDowngrade);
       assert.isTrue(autoUpdaterMock.fullChangelog);
       assert.isTrue(autoUpdaterMock.disableDifferentialDownload);
-      assert.deepEqual(autoUpdaterMock.setFeedURL.mock.calls[1]?.[0], {
+      assert.equal(autoUpdaterMock.setFeedURL.mock.calls.length, 1);
+      assert.deepEqual(autoUpdaterMock.setFeedURL.mock.calls[0]?.[0], {
         provider: "generic",
         url: "https://updates.example.com",
       });
@@ -175,7 +188,50 @@ describe("ElectronUpdater", () => {
           assert.isTrue(error.isForceRunAfter);
           assert.strictEqual(error.cause, cause);
         }
+        assert.isFalse(Object.prototype.hasOwnProperty.call(autoUpdaterMock, "spawnLog"));
       }).pipe(Effect.provide(ElectronUpdater.layer)),
+  );
+
+  it.effect("wraps AppImageUpdater spawnLog to close inherited descriptors before relaunch", () =>
+    Effect.gen(function* () {
+      Object.setPrototypeOf(autoUpdaterMock, MockAppImageUpdater.prototype);
+      const updater = yield* ElectronUpdater.ElectronUpdater;
+      let receivedThis: unknown;
+      spawnLogProtoMock.mockImplementation(function (this: unknown) {
+        receivedThis = this;
+        return Promise.resolve(true);
+      });
+      const spawnOptions = { detached: true };
+      autoUpdaterMock.quitAndInstall.mockImplementation(() => {
+        void (
+          autoUpdaterMock as unknown as {
+            spawnLog: (
+              cmd: string,
+              args?: Array<string>,
+              ...rest: Array<unknown>
+            ) => Promise<boolean>;
+          }
+        ).spawnLog("/opt/V3 Code.AppImage", ["--updated"], spawnOptions);
+      });
+
+      yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+      yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+
+      assert.strictEqual(receivedThis, autoUpdaterMock);
+      assert.equal(spawnLogProtoMock.mock.calls.length, 2);
+      for (const call of spawnLogProtoMock.mock.calls) {
+        assert.equal(call[0], "bash");
+        assert.deepEqual(call[1], [
+          "-p",
+          "-c",
+          'for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec "$@"',
+          "/opt/V3 Code.AppImage",
+          "/opt/V3 Code.AppImage",
+          "--updated",
+        ]);
+        assert.strictEqual(call[2], spawnOptions);
+      }
+    }).pipe(Effect.provide(ElectronUpdater.layer)),
   );
 
   it.effect("subscribes to autoUpdater events and unsubscribes when the scope closes", () =>

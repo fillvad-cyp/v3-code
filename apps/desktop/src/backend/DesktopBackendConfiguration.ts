@@ -567,7 +567,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       tailscaleServePort: backendExposure.tailscaleServePort,
       desktopTelemetryFd: 4,
       desktopTelemetryControlFd: 5,
-      desktopAppUpdate: false,
+      desktopAppUpdate: input.desktopAppUpdate,
       desktopBrowserFd: 6,
       desktopBrowserControlFd: 7,
       ...Option.match(input.resourceMonitorPath, {
@@ -594,8 +594,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         T3CODE_TELEMETRY_ENABLED: "false",
         T3CODE_OTEL_SDK_DISABLED: "true",
         OTEL_SDK_DISABLED: "true",
-        T3CODE_DISABLE_AUTO_UPDATE: "1",
-        V3CODE_DISABLE_AUTO_UPDATE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         V3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
@@ -723,8 +721,6 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     "T3CODE_TELEMETRY_ENABLED",
     "T3CODE_OTEL_SDK_DISABLED",
     "OTEL_SDK_DISABLED",
-    "T3CODE_DISABLE_AUTO_UPDATE",
-    "V3CODE_DISABLE_AUTO_UPDATE",
   ]);
 
   const baseConfig = {
@@ -739,8 +735,6 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       T3CODE_TELEMETRY_ENABLED: "false",
       T3CODE_OTEL_SDK_DISABLED: "true",
       OTEL_SDK_DISABLED: "true",
-      T3CODE_DISABLE_AUTO_UPDATE: "1",
-      V3CODE_DISABLE_AUTO_UPDATE: "1",
       ...(wslEnv !== undefined ? { WSLENV: wslEnv } : {}),
     },
     // env already excludes T3CODE_HOME; merging the host env would restore it.

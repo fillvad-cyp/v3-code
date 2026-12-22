@@ -45,8 +45,8 @@ function makeTestService(
       Effect.sync(() => {
         installOptions.push(options);
         return {
-          program: ["/test/t3/runtime/versions/1.0.0/t3", "__service-launcher"],
-          baseDir: "/test/t3",
+          program: ["/test/v3/runtime/versions/1.0.0/v3", "__service-launcher"],
+          baseDir: "/test/v3",
           unitPath: serviceStatus.unitPath,
           logPath: serviceStatus.logPath,
         };
@@ -107,20 +107,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
   );
 
   it.effect.each([
-    { label: "a new service", installed: false, env: "", expected: "T3CODE_LAN=false\n" },
-    // Services installed before T3CODE_LAN existed keep listening on the local network.
+    { label: "a new service", installed: false, env: "", expected: "V3CODE_LAN=false\n" },
+    // Services installed before V3CODE_LAN existed keep listening on the local network.
     { label: "an older service", installed: true, env: "", expected: "" },
     {
       label: "a set host",
       installed: false,
-      env: "T3CODE_HOST=::\n",
-      expected: "T3CODE_HOST=::\n",
+      env: "V3CODE_HOST=::\n",
+      expected: "V3CODE_HOST=::\n",
+    },
+    {
+      label: "a set lan preference",
+      installed: false,
+      env: "V3CODE_LAN=true\n",
+      expected: "V3CODE_LAN=true\n",
+    },
+    {
+      label: "a legacy T3CODE_LAN without V3CODE_LAN",
+      installed: false,
+      env: "T3CODE_LAN=false\n",
+      expected: "T3CODE_LAN=false\nV3CODE_LAN=false\n",
     },
     {
       label: "a quoted multiline value",
       installed: false,
-      env: 'CUSTOM="first\nT3CODE_LAN=example\nlast"\n',
-      expected: 'CUSTOM="first\nT3CODE_LAN=example\nlast"\nT3CODE_LAN=false\n',
+      env: 'CUSTOM="first\nV3CODE_LAN=example\nlast"\n',
+      expected: 'CUSTOM="first\nV3CODE_LAN=example\nlast"\nV3CODE_LAN=false\n',
     },
   ])("install keeps $label off the local network only when it is new", (input) =>
     Effect.gen(function* () {
