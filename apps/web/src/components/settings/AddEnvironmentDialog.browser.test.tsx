@@ -1,14 +1,21 @@
 import { Atom, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId } from "@t3tools/contracts";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render, stubGlobal } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+import "~/index.css";
+import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 
 const mocks = vi.hoisted(() => ({
+  connectLoginCode: vi.fn<() => Promise<AtomCommandResult<EnvironmentId, Error>>>(async () =>
+    AsyncResult.success(EnvironmentId.make("work")),
+  ),
+  connectPairing: vi.fn(async () => AsyncResult.success(EnvironmentId.make("work"))),
   connectSshEnvironment: vi.fn<() => Promise<AtomCommandResult<void, Error>>>(async () =>
     AsyncResult.success(undefined),
   ),
@@ -21,6 +28,8 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 }));
 vi.mock(import("~/connection/onboarding"), async (original) => ({
   ...(await original()),
+  connectLoginCode: mocks.connectLoginCode as never,
+  connectPairing: mocks.connectPairing as never,
   connectSshEnvironment: mocks.connectSshEnvironment as never,
 }));
 vi.mock(import("~/state/query"), async (original) => ({
@@ -43,13 +52,14 @@ vi.mock(import("~/state/server"), async (original) => ({
 
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
-function Owner() {
+function Owner({ prefill }: { readonly prefill?: AddEnvironmentPrefill }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
     <AppAtomRegistryProvider>
       <AddEnvironmentDialog
         open={open}
+        prefill={prefill ?? null}
         routeTarget={null}
         error={error}
         savedEnvironments={[]}
@@ -61,6 +71,8 @@ function Owner() {
 }
 
 function setup() {
+  mocks.connectLoginCode.mockReset();
+  mocks.connectPairing.mockClear();
   mocks.connectSshEnvironment.mockClear();
   return stubGlobal("desktopBridge", {});
 }
@@ -83,6 +95,74 @@ async function expectDefaultModeAfterReopen() {
 }
 
 describe("AddEnvironmentDialog", () => {
+  it("keeps the host but separates login and pairing codes, including after a retry", async () => {
+    await page.viewport(1280, 800);
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+    mocks.connectLoginCode.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("This invitation has expired."))),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    const login = page.getByRole("button", { name: /^One-time code/ });
+    const host = page.getByRole("textbox", { name: "Host" });
+    await userEvent.fill(host, "https://work.example.com/pair#token=pair-only");
+    await expect.element(page.getByPlaceholder("PAIRCODE")).toHaveValue("pair-only");
+    await userEvent.click(login);
+    await expect.element(host).toHaveValue("https://work.example.com");
+    const code = page.getByRole("textbox", { name: "Login code" });
+    const submit = page.getByRole("button", { name: "Sign in", exact: true });
+    await expect.element(code).toHaveValue("");
+    await expect.element(submit).toBeDisabled();
+    await userEvent.fill(code, "expired");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("This invitation has expired.")).toBeVisible();
+    await userEvent.click(remoteCard());
+    await expect.element(page.getByText("This invitation has expired.")).not.toBeInTheDocument();
+    await expect.element(page.getByPlaceholder("PAIRCODE")).toHaveValue("");
+    await userEvent.click(login);
+    await expect.element(code).toHaveValue("");
+    await userEvent.fill(code, "  TEST-CODE-0001  ");
+    await userEvent.click(submit);
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.connectLoginCode).toHaveBeenLastCalledWith({
+      host: "https://work.example.com",
+      code: "TEST-CODE-0001",
+    });
+    expect(mocks.connectPairing).not.toHaveBeenCalled();
+    await expectDefaultModeAfterReopen();
+    await userEvent.click(login);
+    await expect.element(code).toHaveValue("");
+    await userEvent.click(remoteCard());
+    await userEvent.fill(host, "https://work.example.com/pair#token=new-pair");
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.connectPairing).toHaveBeenCalledWith({
+      host: "https://work.example.com",
+      pairingCode: "new-pair",
+    });
+  });
+
+  it("retains the selected environment identity when signing in at a different address", async () => {
+    using _bridge = setup();
+    const environmentId = EnvironmentId.make("work");
+    await using _screen = await render(
+      <Owner prefill={{ environmentId, label: "Work", host: "https://work.example.ts.net" }} />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    await userEvent.click(page.getByRole("button", { name: /^One-time code/ }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Host" }), "work.example.com");
+    await userEvent.fill(page.getByRole("textbox", { name: "Login code" }), "TEST-CODE-0002");
+    await userEvent.click(page.getByRole("button", { name: "Sign in", exact: true }));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.connectLoginCode).toHaveBeenCalledWith({
+      host: "https://work.example.com",
+      code: "TEST-CODE-0002",
+      expectedEnvironmentId: environmentId,
+    });
+  });
+
   it("reopens on Remote link after adding an SSH environment", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);

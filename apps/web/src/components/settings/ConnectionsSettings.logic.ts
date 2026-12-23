@@ -4,6 +4,7 @@ import { msg } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { parseUrl } from "@t3tools/shared/url";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
@@ -275,6 +276,23 @@ export function parsePairingUrlFields(
   } catch {
     return null;
   }
+}
+
+export function parseRemoteLoginHost(input: string, resolve: MessageResolver = m): string {
+  const host = input.trim();
+  const url = parseUrl(host.includes("://") ? host : `https://${host}`);
+  if (
+    !url ||
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(resolve(msg("The environment URL is invalid.")));
+  }
+  return url.origin;
 }
 
 export function parseRemotePairingFields(

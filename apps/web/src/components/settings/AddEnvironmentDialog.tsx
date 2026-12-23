@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { pipe } from "effect/Function";
-import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { ChevronsLeftRightEllipsisIcon, KeyRoundIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -47,6 +47,7 @@ import { Button } from "../ui/button";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { environmentCatalog } from "~/connection/catalog";
 import {
+  connectLoginCode as connectLoginCodeAtom,
   connectPairing as connectPairingAtom,
   connectSshEnvironment as connectSshEnvironmentAtom,
 } from "~/connection/onboarding";
@@ -65,9 +66,12 @@ import {
 import {
   parseManualDesktopSshTarget,
   parsePairingUrlFields,
+  parseRemoteLoginHost,
   parseRemotePairingFields,
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
+
+type ConnectionMode = "remote" | "login" | "ssh";
 
 const SSH_PROTOCOL_NAME = "SSH";
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
@@ -101,6 +105,7 @@ export function AddEnvironmentDialog({
   const desktopBridge = window.desktopBridge;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const connectPairing = useAtomCommand(connectPairingAtom, { reportFailure: false });
+  const connectLoginCode = useAtomCommand(connectLoginCodeAtom, { reportFailure: false });
   const connectSshEnvironment = useAtomCommand(connectSshEnvironmentAtom, {
     reportFailure: false,
   });
@@ -125,9 +130,11 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
-  const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
+  const [savedBackendMode, setSavedBackendMode] = useState<ConnectionMode>("remote");
+  const isLogin = savedBackendMode === "login";
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? initialHost);
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
+  const [loginCode, setLoginCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
   const [savedBackendSshUsername, setSavedBackendSshUsername] = useState("");
   const [savedBackendSshPort, setSavedBackendSshPort] = useState("");
@@ -170,6 +177,7 @@ export function AddEnvironmentDialog({
       setSavedBackendMode("remote");
       setSavedBackendHost(initialHost);
       setSavedBackendPairingCode("");
+      setLoginCode("");
       setSavedBackendSshHost("");
       setSavedBackendSshUsername("");
       setSavedBackendSshPort("");
@@ -227,13 +235,30 @@ export function AddEnvironmentDialog({
 
     setIsAddingSavedBackend(true);
     onErrorChange(null);
-    let remotePairingInput: ReturnType<typeof parseRemotePairingFields>;
+    const session = savedBackendSessionRef.current;
+    const expected = routeTarget ?? prefill;
+    const target = expected ? { expectedEnvironmentId: expected.environmentId } : {};
     try {
-      remotePairingInput = parseRemotePairingFields({
-        host: savedBackendHost,
-        pairingCode: savedBackendPairingCode,
-      });
+      const result = isLogin
+        ? await connectLoginCode({
+            ...target,
+            host: parseRemoteLoginHost(savedBackendHost),
+            code: loginCode.trim(),
+          })
+        : await connectPairing({
+            ...target,
+            ...parseRemotePairingFields({
+              host: savedBackendHost,
+              pairingCode: savedBackendPairingCode,
+            }),
+          });
+      if (session !== savedBackendSessionRef.current) return;
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) return;
+        throw squashAtomCommandFailure(result);
+      }
     } catch (error) {
+      if (session !== savedBackendSessionRef.current) return;
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, m) ?? error.message)
@@ -246,33 +271,9 @@ export function AddEnvironmentDialog({
           description: message,
         }),
       );
-      setIsAddingSavedBackend(false);
       return;
-    }
-
-    const expected = routeTarget ?? prefill;
-    const result = await connectPairing({
-      ...remotePairingInput,
-      ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
-    });
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        const message =
-          error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt("Failed to add backend.");
-        onErrorChange(message);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt("Could not add backend"),
-            description: message,
-          }),
-        );
-      }
+    } finally {
       setIsAddingSavedBackend(false);
-      return;
     }
 
     handleOpenChange(false);
@@ -291,7 +292,6 @@ export function AddEnvironmentDialog({
             description: gt("The environment is saved and will reconnect on app startup."),
           },
     );
-    setIsAddingSavedBackend(false);
   };
 
   const handleSavedBackendSshFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -378,8 +378,8 @@ export function AddEnvironmentDialog({
     setSavedBackendHost(value);
   };
   const renderConnectionModeCard = (input: {
-    readonly mode: "remote" | "ssh";
-    readonly title: string;
+    readonly mode: ConnectionMode;
+    readonly title: ReactNode;
     readonly description: string;
     readonly icon?: ReactNode;
   }) => {
@@ -394,7 +394,12 @@ export function AddEnvironmentDialog({
         )}
         disabled={isAddingSavedBackend}
         onClick={() => {
-          if (!selected) onErrorChange(null);
+          if (selected) return;
+          onErrorChange(null);
+          if (isLogin || input.mode === "login") {
+            setLoginCode("");
+            setSavedBackendPairingCode("");
+          }
           setSavedBackendMode(input.mode);
         }}
       >
@@ -429,7 +434,11 @@ export function AddEnvironmentDialog({
           </span>
           <Input
             value={savedBackendHost}
-            onChange={(event) => handleSavedBackendHostChange(event.target.value)}
+            onChange={(event) =>
+              isLogin
+                ? setSavedBackendHost(event.target.value)
+                : handleSavedBackendHostChange(event.target.value)
+            }
             placeholder="backend.example.com"
             disabled={isAddingSavedBackend}
             spellCheck={false}
@@ -437,22 +446,30 @@ export function AddEnvironmentDialog({
         </label>
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-foreground">
-            <T>Pairing code</T>
+            {isLogin ? <T>Login code</T> : <T>Pairing code</T>}
           </span>
           <Input
-            value={savedBackendPairingCode}
-            onChange={(event) => setSavedBackendPairingCode(event.target.value)}
-            placeholder={gt("PAIRCODE")}
+            key={savedBackendMode}
+            autoComplete={isLogin ? "one-time-code" : "off"}
+            value={isLogin ? loginCode : savedBackendPairingCode}
+            onChange={(event) =>
+              isLogin
+                ? setLoginCode(event.target.value)
+                : setSavedBackendPairingCode(event.target.value)
+            }
+            placeholder={isLogin ? undefined : gt("PAIRCODE")}
             disabled={isAddingSavedBackend}
             spellCheck={false}
           />
         </label>
       </div>
-      <div>
-        <span className="mt-1 block text-2xs text-muted-foreground">
-          <T>Paste a full pairing URL here to fill both fields automatically.</T>
-        </span>
-      </div>
+      {!isLogin && (
+        <div>
+          <span className="mt-1 block text-2xs text-muted-foreground">
+            <T>Paste a full pairing URL here to fill both fields automatically.</T>
+          </span>
+        </div>
+      )}
     </div>
   );
   const relayRouteOffer =
@@ -511,21 +528,39 @@ export function AddEnvironmentDialog({
           </Button>
         </div>
       ) : null}
-      {renderRemoteFields()}
-      {error ? <p className="text-xs text-destructive">{error}</p> : null}
-      <Button
-        variant="outline"
-        className="w-full"
-        disabled={isAddingSavedBackend}
-        onClick={() => void handleAddSavedBackend()}
+      <form
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!isAddingSavedBackend) void handleAddSavedBackend();
+        }}
       >
-        <PlusIcon className="size-3.5" />
-        {isAddingSavedBackend
-          ? gt("Adding…")
-          : routeTarget
-            ? gt("Add route")
-            : gt("Add environment")}
-      </Button>
+        {renderRemoteFields()}
+        {error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <Button
+          type="submit"
+          variant="outline"
+          className="w-full"
+          disabled={
+            isAddingSavedBackend || (isLogin && (!savedBackendHost.trim() || !loginCode.trim()))
+          }
+        >
+          {isLogin ? <KeyRoundIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />}
+          {isLogin
+            ? isAddingSavedBackend
+              ? gt("Signing in...")
+              : gt("Sign in")
+            : isAddingSavedBackend
+              ? gt("Adding…")
+              : routeTarget
+                ? gt("Add route")
+                : gt("Add environment")}
+        </Button>
+      </form>
     </div>
   );
   const renderSshFields = () => (
@@ -696,26 +731,36 @@ export function AddEnvironmentDialog({
                 : gt("Add Environment")}
           </DialogTitle>
           <DialogDescription>
-            {routeTarget
+            {isLogin
               ? gt(
-                  "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.",
+                  "Use a login code from Settings → My access on a device where you’re already signed in.",
                 )
-              : prefill
+              : routeTarget
                 ? gt(
-                    "Create a pairing code on {environment}, in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here.",
-                    { environment: prefill.label },
+                    "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.",
                   )
-                : gt("Pair another environment to this client.")}
+                : prefill
+                  ? gt(
+                      "Create a pairing code on {environment}, in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here.",
+                      { environment: prefill.label },
+                    )
+                  : gt("Pair another environment to this client.")}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className={cn("grid gap-3 sm:grid-cols-2", desktopBridge && "md:grid-cols-3")}>
               {renderConnectionModeCard({
                 mode: "remote",
                 title: gt("Remote link"),
                 description: gt("Enter a backend host and pairing code."),
                 icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
+              })}
+              {renderConnectionModeCard({
+                mode: "login",
+                title: <T>One-time code</T>,
+                description: gt("Enter your one-time login code to start a session."),
+                icon: <KeyRoundIcon aria-hidden className="size-4" />,
               })}
               {desktopBridge
                 ? renderConnectionModeCard({

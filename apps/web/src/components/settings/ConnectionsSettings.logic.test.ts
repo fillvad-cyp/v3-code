@@ -4,6 +4,7 @@ import {
   applyWslEnableSelection,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
+  parseRemoteLoginHost,
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   resolveTailscaleServeBaseUrl,
@@ -43,6 +44,23 @@ describe("togglePairingScopeSelection", () => {
     },
   ] as const)("$label", ({ current, scope, checked, expected }) => {
     expect(togglePairingScopeSelection(current, scope, checked)).toEqual(expected);
+  });
+});
+
+describe("parseRemoteLoginHost", () => {
+  it("defaults bare addresses to HTTPS and preserves an explicit local HTTP port", () => {
+    expect(parseRemoteLoginHost(" work.example.com:8443 ")).toBe("https://work.example.com:8443");
+    expect(parseRemoteLoginHost("http://localhost:3773/")).toBe("http://localhost:3773");
+  });
+
+  it.each([
+    "https://work.example.com/invite/example",
+    "https://work.example.com/pair#token=example",
+    "https://work.example.com?token=example",
+    "https://user@work.example.com",
+    "file:///example",
+  ])("rejects links and non-server addresses (%s)", (host) => {
+    expect(() => parseRemoteLoginHost(host)).toThrow("The environment URL is invalid.");
   });
 });
 

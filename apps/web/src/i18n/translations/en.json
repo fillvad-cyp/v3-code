@@ -7472,6 +7472,7 @@
   "d808738388ab80b0": "Add a route to {environment}",
   "8a333daf9b7fd03f": "Connect to {environment}",
   "7662025844bf543f": "Add Environment",
+  "491437a2e9b6b969": "Use a login code from Settings → My access on a device where you’re already signed in.",
   "65b1d784a5e84254": "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.",
   "e1cb1c8599e84e26": "Create a pairing code on {environment}, in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here.",
   "1bea4864d46d70d0": "Pair another environment to this client.",
